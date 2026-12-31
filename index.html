@@ -9,6 +9,10 @@ body{margin:0;overflow:hidden;background:#05070d;color:#fff;font:18px sans-serif
 #menu{position:fixed;left:12px;right:12px;top:12px;max-width:360px;background:#111a2ecc;padding:14px;border-radius:10px;backdrop-filter:blur(8px)}
 input,button{font:inherit;padding:10px;margin:4px 0;width:100%;box-sizing:border-box}
 #room-code{font-weight:bold}
+#hud{position:fixed;bottom:14px;left:12px;max-width:360px;background:#101620dd;padding:12px 14px;border:1px solid #72809266;border-radius:10px;pointer-events:none}
+#phase{font-weight:bold;color:#ffe2a6}
+#tasks{font-size:14px;line-height:1.4;margin-top:4px}
+#prompt{color:#b6e3ff;margin-top:4px}
 </style>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
@@ -17,6 +21,8 @@ input,button{font:inherit;padding:10px;margin:4px 0;width:100%;box-sizing:border
 <div id="menu">
   <b>NIGHT SHIFT</b>
   <input id="name" maxlength="12" placeholder="Your name">
+  <label for="jacket">Jacket color</label><input id="jacket" type="color" value="#253b55" aria-label="Jacket color">
+  <label for="accessory">Uniform accessory</label><select id="accessory"><option value="none">No accessory</option><option value="cap">Store cap</option><option value="beanie">Winter beanie</option></select>
   <button id="create">Create private room</button>
   <input id="code" maxlength="5" placeholder="Room code" autocapitalize="characters">
   <button id="join">Join room</button>
@@ -24,6 +30,7 @@ input,button{font:inherit;padding:10px;margin:4px 0;width:100%;box-sizing:border
   <div id="room-code"></div>
   <div id="status"></div>
 </div>
+<div id="hud"><div id="phase">NIGHT SHIFT — OPEN</div><div id="tasks">Join a room to start the shift.</div><div id="prompt">Reach out and squeeze the trigger to interact.</div></div>
 <script type="module">
 import * as THREE from 'three';
 const $ = id => document.getElementById(id);
@@ -45,6 +52,7 @@ scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x555044, 2.2));
 const storeLight = new THREE.PointLight(0xffe4b5,3.5,16,2);
 storeLight.position.set(0,2.7,0);
 scene.add(storeLight);
+const storeLights=[storeLight];
 const rig = new THREE.Group();
 rig.position.set(0, 0, 4);
 scene.add(rig);
@@ -58,30 +66,134 @@ addEventListener('resize', () => {
 });
 
 // ---------- store ----------
-const solids = [], mats = {}, geometries = new Map();
+const solids = [], mats = {}, boxGeometries = new Map();
 const mat = c => mats[c] ??= new THREE.MeshLambertMaterial({color:c});
-function box(x,y,z,w,h,d,color){
+function box(x,y,z,w,h,d,color,collide=true){
   const key = `${w},${h},${d}`;
-  const geometry = geometries.get(key) ?? new THREE.BoxGeometry(w,h,d);
-  geometries.set(key,geometry);
+  let geometry = boxGeometries.get(key);
+  if (!geometry) { geometry=new THREE.BoxGeometry(w,h,d); boxGeometries.set(key,geometry); }
   const m = new THREE.Mesh(geometry, mat(color));
   m.position.set(x,y,z); scene.add(m);
-  solids.push(new THREE.Box3().setFromCenterAndSize(V(x,y,z), V(w,h,d)));
+  if (collide) solids.push(new THREE.Box3().setFromCenterAndSize(V(x,y,z), V(w,h,d)));
+  return m;
 }
-box(0,-0.1,4, 30,0.2,30, 0x202022);               // parking lot, level with the store floor
-box(0,-0.05,0, 16,0.1,14, 0x9e998c);              // store floor
-const WALL=0xd1ccbd, SHELF=0x737880, WOOD=0x734729, FRIDGE=0xb3d9e6;
-box(-8,1.5,0, .2,3,14, WALL); box(8,1.5,0, .2,3,14, WALL); box(0,1.5,-7, 16,3,.2, WALL);
-box(-4.5,1.5,7, 7,3,.2, WALL); box(4.5,1.5,7, 7,3,.2, WALL);   // front door gap
-box(-3,1.5,-4, 10,3,.2, WALL); box(6,1.5,-4, 4,3,.2, WALL);    // storage door gap
-for (const x of [-3.5,-1,1.5]) {
-  box(x,.7,-.5, .7,1.4,4, SHELF);
-  for (let i=0;i<8;i++) box(x,1.55,-2.2+i*.48, .3,.3,.3, new THREE.Color().setHSL(i/8,.6,.55).getHex());
+const WALL=0xc5c2b8, SHELF=0x59616b, WOOD=0x734729, FRIDGE=0x88b9c6;
+const FLOOR=0x77766f;
+box(0,-.1,0, 54,.2,46,FLOOR); // one continuous ground surface avoids coplanar floor flicker
+const floorPaint = color => new THREE.MeshStandardMaterial({color,roughness:.92});
+function floorPatch(x,z,w,d,color,y=.006){
+  const mesh=new THREE.Mesh(new THREE.PlaneGeometry(w,d),floorPaint(color));
+  mesh.rotation.x=-Math.PI/2; mesh.position.set(x,y,z); scene.add(mesh); return mesh;
 }
-for (let i=0;i<5;i++) box(-7.4,1.1,-3+i*1.3, .9,2.2,1.2, FRIDGE);
-box(5,.5,2.5, .9,1,4, WOOD);
-box(5,1.15,1.5, .45,.3,.45, 0x1a1a1f); box(5,1.15,3.5, .45,.3,.45, 0x1a1a1f);
-for (let i=0;i<4;i++){ const h=.4+i*.3; box(-6.5+i*.8,h/2,-6.2, .7,h,.7, WOOD); }
+// Store footprint with an open customer entrance on the south side.
+box(-20,3,0,.25,6,34,WALL); box(20,3,0,.25,6,34,WALL);
+box(-4,3,-17,32,6,.25,WALL); box(19,3,-17,2,6,.25,WALL);
+box(-14,3,17,12,6,.25,WALL); box(14,3,17,12,6,.25,WALL);
+// Roof, beams, light panels, vents, and exposed service pipe.
+box(0,6.1,0,40,.25,34,0x45484a,false);
+for (const x of [-18,-12,-6,0,6,12,18]) box(x,5.85,0,.12,.18,33,0x777a7b,false);
+for (const z of [-14,-7,0,7,14]) box(0,5.85,z,39,.18,.12,0x777a7b,false);
+for (const x of [-12,0,12]) for (const z of [-8,8]) {
+  box(x,5.8,z,2.4,.08,1.1,0xffedc4,false);
+  const lamp=new THREE.PointLight(0xffe4b5,1.1,10,2); lamp.position.set(x,5.5,z); scene.add(lamp);
+  storeLights.push(lamp);
+}
+for (const z of [-9,3,12]) {
+  box(-2,5.65,z,7,.18,.22,0x74797d,false);
+  for (let i=0;i<5;i++) box(-4.5+i*1.2,5.5,z,.08,.12,.08,0x9ba2a6,false);
+}
+// Six long grocery aisles, finished shelving, and colorful individual packages.
+const aisleXs=[-14,-9,-4,1,6,11];
+const productColors=[0xc84d43,0xe3b847,0x477e59,0x557cb2,0xc87935,0x9b6599,0xd9d3bd];
+const productBins=new Map(),productDummy=new THREE.Object3D();
+function addProduct(x,y,z,w,h,d,color,rotation=0){
+  const key=`${w},${h},${d},${color}`;
+  let bin=productBins.get(key);
+  if(!bin){
+    const geometry=new THREE.BoxGeometry(w,h,d);
+    bin=new THREE.InstancedMesh(geometry,mat(color),256);
+    bin.count=0;bin.frustumCulled=false;scene.add(bin);productBins.set(key,bin);
+  }
+  productDummy.position.set(x,y,z);productDummy.rotation.set(0,rotation,0);
+  productDummy.scale.set(1,1,1);productDummy.updateMatrix();
+  bin.setMatrixAt(bin.count++,productDummy.matrix);
+  bin.instanceMatrix.needsUpdate=true;
+}
+for (let a=0;a<aisleXs.length;a++) {
+  const x=aisleXs[a];
+  for (const side of [-1,1]) {
+    const sx=x+side*.52;
+    box(sx,1.35,0,.1,2.7,20,SHELF);
+    for (const y of [.35,.95,1.55,2.15]) {
+      box(sx,y,0,1.05,.07,19,0x9da0a1);
+      for (let i=0;i<14;i++) {
+        const z=-8.2+i*1.25, c=productColors[(i+a*3+side+7)%productColors.length];
+        addProduct(sx+side*.18,y+.18,z,.32,.34,.35,c,((i+a)%3)*.08);
+        addProduct(sx+side*.48,y+.2,z,.18,.38,.28,productColors[(i+a+2)%productColors.length]);
+      }
+    }
+    for (const z of [-9.5,9.5]) box(sx,1.35,z,.1,2.7,.16,0x40464b);
+  }
+  floorPatch(x,0,1.7,19, a%2?0x8c897b:0x858274,.008);
+}
+// Refrigerated wall and glass-front freezer cases.
+for (let i=0;i<9;i++) {
+  const z=-12+i*2.8;
+  box(-18.8,1.65,z,.8,3.3,2.35,FRIDGE);
+  box(-18.35,1.65,z,.08,2.8,1.9,0xcde9e9,false);
+  box(-18.25,1.65,z,.05,2.9,.06,0xf1f5ed,false);
+}
+// Checkout lanes and conveyors.
+for (let i=0;i<4;i++) {
+  const x=-12+i*7.5, z=13;
+  box(x,.55,z,.95,1.1,4.2,WOOD);
+  box(x,.95,z-.25,1.02,.08,2.6,0x363a3a,false);
+  box(x,.92,z-1.55,.28,.06,.35,0x15191b,false);
+  box(x,.95,z+1.4,.55,.08,.45,0x1b2022,false);
+}
+// Employee-only stock room, break room, bathrooms, service hall, and loading dock.
+box(-15.5,2,-13,9,4,.2,WALL); box(-5.5,2,-13,9,4,.2,WALL);
+box(0,2,-12, .2,2,2,WALL); box(0,2,-8, .2,2,2,WALL);
+box(-18,2,-10,4,4,.2,WALL); box(-12,2,-10,4,4,.2,WALL);
+box(13,2,-10,8,4,.2,WALL); box(18,2,-10,4,4,.2,WALL);
+box(6,2,-9, .2,2,2,WALL); box(6,2,-5, .2,2,2,WALL);
+box(13,2,-5,6,4,.2,WALL); box(18,2,-5,4,4,.2,WALL);
+floorPatch(-14,-14,11,5,0x615e57,.012); floorPatch(13,-8,13,8,0x62615b,.012);
+box(-14,1,-13.8,2.8,2,.35,WOOD);
+box(-14,2,-12.4,1.5,.12,0x3d4a52,false);
+box(-14,1.1,-15.4,1.2,2.2,.65,0x62605b);
+box(-16.2,.45,-13.4,1.3,.9,1.1,0x8b7049);
+box(-12.4,.45,-13.4,1.3,.9,1.1,0x8b7049);
+box(-14,1,-8.3,3,.12,1.2,WOOD);
+for(const x of [11,15]){
+  const toilet=new THREE.Mesh(new THREE.CylinderGeometry(.25,.28,.36,12),new THREE.MeshStandardMaterial({color:0xe3e2dc,roughness:.25}));
+  toilet.position.set(x,.18,-7.6);scene.add(toilet);
+  box(x,1,-8.6,.8,1.8,.1,0x454a4b,false);
+  box(x,1,-7.6,1.2,.12,.7,0xd1d3d2,false);
+}
+box(11,.5,-11.4,3,1,.55,0x60666b);
+box(15,.5,-11.4,3,1,.55,0x60666b);
+box(17,1,-13.8,1,.12,2.5,0x7e817e);
+box(10,1,-13.8,1,.12,2.5,0x7e817e);
+box(11,.55,-7,4,1.1,.9,WOOD); box(16,.55,-7,4,1.1,.9,WOOD);
+box(13,1.3,-16.7,13,2.6,.25,0x56585a);
+for(let i=0;i<4;i++) box(8+i*3.2,.65,-19.3,2.1,1.3,.12,0x383a3c,false);
+// Parking lot, striped spaces, road loop, and a few outdoor lamps/trees.
+floorPatch(0,29,62,12,0x34383b,.012); floorPatch(0,39,70,7,0x24292c,.014);
+for(let i=0;i<12;i++){
+  const x=-27+i*4.9;
+  box(x,.012,25,.07,.015,7,0xe4dfc9,false);
+  const pole=box(x,.0,32,.09,6,.09,0x3b4144,false);
+  if(i%3===0){
+    const lamp=new THREE.PointLight(0xf0d9a4,.45,10,2); lamp.position.set(pole.position.x,5.6,32); scene.add(lamp);
+  }
+}
+for(const [x,z] of [[-29,19],[-25,20],[28,18],[32,22],[-31,34],[31,34]]){
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.12,.18,2,7),new THREE.MeshLambertMaterial({color:0x55402d}));
+  trunk.position.set(x,1,z); scene.add(trunk);
+  const crown=new THREE.Mesh(new THREE.SphereGeometry(1.25,8,7),new THREE.MeshLambertMaterial({color:0x334c37}));
+  crown.position.set(x,2.4,z); scene.add(crown);
+}
 
 // ---------- hands and movement ----------
 const R=.07, BODY=.18, MAXSPEED=6.5;
@@ -90,44 +202,809 @@ const hands = [0,1].map(i => {
   const grip = renderer.xr.getControllerGrip(i); rig.add(grip);
   const glove = new THREE.Mesh(new THREE.SphereGeometry(R,12,8), mat(0x0a0a0a));
   const arm = new THREE.Mesh(new THREE.CylinderGeometry(.055,.085,1,8), mat(0x141f4d));
+  const fingers=[];
+  for(let f=0;f<4;f++){
+    const joint=new THREE.Group();joint.position.set((f-1.5)*.033,0,-.055);
+    const finger=new THREE.Mesh(new THREE.CapsuleGeometry(.012,.065,2,5),mat(0x242932));
+    finger.rotation.x=Math.PI/2;finger.position.z=-.045;joint.add(finger);
+    glove.add(joint);fingers.push(joint);
+  }
+  const thumbJoint=new THREE.Group();thumbJoint.position.set(i===0?-.055:.055,0,-.015);
+  const thumb=new THREE.Mesh(new THREE.CapsuleGeometry(.014,.045,2,5),mat(0x242932));
+  thumb.rotation.z=i===0?-.8:.8;thumb.position.set(i===0?-.025:.025,0,-.022);
+  thumbJoint.add(thumb);glove.add(thumbJoint);
   glove.visible = false; scene.add(glove);
   arm.visible = false; scene.add(arm);
-  const h = {controller, grip, glove, arm, pos:V(), ready:false, planted:false, side:'', pad:null};
+  const h = {controller, grip, glove, arm, fingers, thumbJoint,
+    pos:V(), ready:false, planted:false, side:'', pad:null,triggerDown:false,
+    gripDown:false,heldProductId:null};
   controller.addEventListener('connected', e => {
     h.side=e.data.handedness || (i===0 ? 'left' : 'right');
     h.pad=e.data.gamepad; h.ready=false; h.planted=false;
   });
   controller.addEventListener('disconnected', () => {
+    const handIndex=hands.indexOf(h),item=gameState.products.find(p=>p.id===h.heldProductId);
+    if(item){item.heldBy=null;item.heldHand=-1;item.x=h.glove.position.x;item.y=h.glove.position.y;item.z=h.glove.position.z;}
+    if(handIndex>=0)localHeldProducts[handIndex]=null;
+    h.heldProductId=null;
     h.pad=null; h.ready=false; h.planted=false; h.glove.visible=false; h.arm.visible=false;
+    syncProductViews();
   });
   return h;
 });
-const playerAnt = new THREE.Group();
-const antMaterial = mat(0x28221c), legMaterial = mat(0x262019);
-const playerThorax = new THREE.Mesh(new THREE.SphereGeometry(.14,12,10), antMaterial);
-playerThorax.scale.set(.9,1,.85);
-playerThorax.position.set(0,.82,.02);
-const playerAbdomen = new THREE.Mesh(new THREE.SphereGeometry(.19,16,12), antMaterial);
-playerAbdomen.scale.set(.82,1,1.3);
-playerAbdomen.position.set(0,.76,.25);
-playerAnt.add(playerThorax,playerAbdomen);
-for (const side of [-1,1]) for (const z of [-.08,.08,.25]) {
-  const leg = new THREE.Mesh(new THREE.CylinderGeometry(.018,.024,.52,8), legMaterial);
-  leg.position.set(side*.2,.38,z);
-  leg.rotation.z = side*.68;
-  leg.rotation.x = z>.2 ? -.45 : .35;
-  playerAnt.add(leg);
+const playerEuler = new THREE.Euler(), playerHeadWorld = V();
+function makeHuman(color){
+  const group=new THREE.Group();
+  const skin=new THREE.MeshStandardMaterial({color:0xc99878,roughness:.84});
+  const fabric=new THREE.MeshStandardMaterial({color,roughness:.94});
+  const pants=new THREE.MeshStandardMaterial({color:0x252b31,roughness:.96});
+  const trim=new THREE.MeshStandardMaterial({color:0xc7c2b4,roughness:.8});
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.13,14,12),skin); head.position.y=1.62; group.add(head);
+  const nose=new THREE.Mesh(new THREE.SphereGeometry(.035,8,6),skin); nose.position.set(0,1.59,-.12); group.add(nose);
+  const hair=new THREE.Mesh(new THREE.SphereGeometry(.14,12,8),
+    new THREE.MeshStandardMaterial({color:0x29241f,roughness:.95}));
+  hair.scale.set(1,.55,1);hair.position.set(0,1.72,.01);group.add(hair);
+  const eyes=[];
+  for(const side of [-1,1]){
+    const eye=new THREE.Mesh(new THREE.SphereGeometry(.012,8,6),
+      new THREE.MeshBasicMaterial({color:0x211c18}));
+    eye.position.set(side*.045,1.64,-.116);group.add(eye);eyes.push(eye);
+  }
+  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.24,.48,4,8),fabric); torso.position.y=1.13; group.add(torso);
+  for(const y of [.9,1.12,1.34]){
+    const quilt=new THREE.Mesh(new THREE.TorusGeometry(.205,.018,5,14),fabric);
+    quilt.rotation.x=Math.PI/2;quilt.position.set(0,y,-.02);group.add(quilt);
+  }
+  const hood=new THREE.Mesh(new THREE.SphereGeometry(.19,12,10),fabric);
+  hood.scale.set(1,1.15,.62); hood.position.set(0,1.53,.07); group.add(hood);
+  const zipper=new THREE.Mesh(new THREE.BoxGeometry(.018,.45,.018),trim); zipper.position.set(0,1.14,-.235); group.add(zipper);
+  const badge=new THREE.Mesh(new THREE.BoxGeometry(.14,.1,.025),
+    new THREE.MeshStandardMaterial({color:0xd5c18d,roughness:.7}));
+  badge.position.set(.14,1.25,-.22);group.add(badge);
+  const capGroup=new THREE.Group();
+  const capTop=new THREE.Mesh(new THREE.CylinderGeometry(.13,.13,.07,12),fabric);
+  capTop.position.y=1.77;capGroup.add(capTop);
+  const brim=new THREE.Mesh(new THREE.BoxGeometry(.25,.025,.18),fabric);
+  brim.position.set(0,1.75,-.12);capGroup.add(brim);
+  const beanieGroup=new THREE.Group();
+  const beanie=new THREE.Mesh(new THREE.SphereGeometry(.14,12,8,0,Math.PI*2,0,Math.PI/2),fabric);
+  beanie.position.y=1.72;beanieGroup.add(beanie);
+  const cuff=new THREE.Mesh(new THREE.CylinderGeometry(.14,.14,.06,12),fabric);
+  cuff.position.y=1.7;beanieGroup.add(cuff);
+  group.add(capGroup,beanieGroup);capGroup.visible=beanieGroup.visible=false;
+  const legs=[];
+  for(const side of [-1,1]){
+    const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.085,.62,3,7),pants);
+    leg.position.set(side*.115,.49,0); group.add(leg);legs.push(leg);
+    const boot=new THREE.Mesh(new THREE.BoxGeometry(.15,.12,.25),new THREE.MeshStandardMaterial({color:0x181b1d,roughness:.9}));
+    boot.position.set(side*.115,.09,-.045); group.add(boot);
+  }
+  const arms=[-1,1].map(()=>new THREE.Mesh(new THREE.CylinderGeometry(.09,.14,1,9),fabric));
+  arms.forEach(arm=>group.add(arm));
+  const gloves=[-1,1].map(()=>new THREE.Mesh(new THREE.SphereGeometry(.075,10,8),skin));
+  const fingers=gloves.map(glove=>{
+    const joints=[];
+    for(let f=0;f<4;f++){
+      const joint=new THREE.Group();joint.position.set((f-1.5)*.032,0,-.045);
+      const mesh=new THREE.Mesh(new THREE.CapsuleGeometry(.01,.05,2,5),skin);
+      mesh.rotation.x=Math.PI/2;mesh.position.z=-.035;joint.add(mesh);glove.add(joint);joints.push(joint);
+    }
+    return joints;
+  });
+  gloves.forEach(glove=>group.add(glove));
+  group.userData={head,arms,gloves,fabric,eyes,fingers,legs,capGroup,beanieGroup,
+    headParts:[head,nose,hair,...eyes]};
+  return group;
 }
-playerAnt.visible = false;
-rig.add(playerAnt);
-function syncPlayerAnt(){
-  const localHead = rig.worldToLocal(camera.getWorldPosition(playerHeadWorld));
-  playerAnt.position.set(localHead.x,0,localHead.z+.12);
+function animateLegs(group,speed,time){
+  const swing=Math.min(.42,speed*.22)*Math.sin(time*8);
+  group.userData.legs[0].rotation.x=swing;
+  group.userData.legs[1].rotation.x=-swing;
+}
+const playerHuman=makeHuman($('jacket').value);
+rig.add(playerHuman);
+playerHuman.userData.fabric.color.set($('jacket').value);
+function updatePlayerHuman(){
   playerEuler.setFromQuaternion(camera.quaternion,'YXZ');
-  playerAnt.rotation.y = playerEuler.y;
-  playerAnt.visible = renderer.xr.isPresenting;
+  playerHuman.rotation.y=playerEuler.y;
+  playerHuman.visible=renderer.xr.isPresenting&&!localHiding;
+  playerHuman.userData.headParts.forEach(part=>{part.visible=false;});
+  camera.getWorldPosition(playerHeadWorld);
+  rig.worldToLocal(playerHeadWorld);
+  playerHuman.userData.head.position.copy(playerHeadWorld);
+  playerHuman.updateMatrixWorld(true);
+  const speed=Math.hypot(velocity.x,velocity.z)+(history.length?history[history.length-1].length():0);
+  animateLegs(playerHuman,speed,performance.now()/1000);
+  for(let i=0;i<hands.length;i++){
+    const h=hands[i], arm=playerHuman.userData.arms[i], hand=playerHuman.userData.gloves[i];
+    if(!renderer.xr.isPresenting || !h.pad){arm.visible=false;hand.visible=false;continue;}
+    const wrist=playerHuman.worldToLocal(h.glove.position.clone());
+    const shoulder=V(i===0?-.23:.23,1.33,0);
+    const vector=wrist.clone().sub(shoulder), length=vector.length();
+    arm.visible=true; arm.position.copy(shoulder).add(wrist).multiplyScalar(.5);
+    arm.scale.y=Math.max(.1,length); arm.quaternion.setFromUnitVectors(V(0,1,0),vector.normalize());
+    hand.visible=true; hand.position.copy(wrist);
+  }
 }
-const playerHeadWorld = V(), playerEuler = new THREE.Euler();
+$('jacket').addEventListener('input',()=>playerHuman.userData.fabric.color.set($('jacket').value));
+$('accessory').addEventListener('change',()=>{
+  playerHuman.userData.capGroup.visible=$('accessory').value==='cap';
+  playerHuman.userData.beanieGroup.visible=$('accessory').value==='beanie';
+});
+
+const TASK_DEFS=[
+  {id:'restock',title:'Restock the pantry',pos:V(-14,1,-13.5),verb:'Restock'},
+  {id:'freezer',title:'Refill the freezer',pos:V(-18.2,1.4,-6),verb:'Refill'},
+  {id:'inventory',title:'Check stock inventory',pos:V(-14,1,-12),verb:'Count inventory'},
+  {id:'trash',title:'Take out the trash',pos:V(13,1,-16),verb:'Take out trash'},
+  {id:'organize',title:'Organize aisle 3',pos:V(-6.5,1,8),verb:'Organize shelf'},
+  {id:'spill',title:'Clean the spill',pos:V(4,0,7),verb:'Clean spill'},
+  {id:'bathroom',title:'Inspect the bathrooms',pos:V(12,1,-7),verb:'Inspect'},
+  {id:'register',title:'Serve a customer',pos:V(-5,1,13),verb:'Scan items'}
+];
+const gameState={
+  phase:'open',complete:[],scanCount:0,closingLocks:0,clock:0,
+  event:'The store is open. Your shift has started.',eventUntil:0,
+  nextCustomer:8,customerSerial:0,customers:[],products:[],
+  monster:{active:false,x:12,z:-15,seen:false},hidden:[],lightsOn:true
+};
+const productViews=new Map(),localHeldProducts=[null,null];
+const productGeometry=new THREE.BoxGeometry(.16,.2,.14);
+const productBandGeometry=new THREE.BoxGeometry(.165,.045,.145);
+const productMaterials=productColors.map(color=>new THREE.MeshStandardMaterial({color,roughness:.78}));
+const productBandMaterial=new THREE.MeshStandardMaterial({color:0xe5ddc8,roughness:.9});
+let lastGameBroadcast=0,lastCustomerVisual=0,localHiding=false,nextScare=28,audioContext=null;
+const interactables=[];
+function interactable(id,label,pos,kind,mesh=null){
+  interactables.push({id,label,pos:pos.clone(),kind,mesh});
+}
+function syncProductViews(){
+  const byId=new Map(gameState.products.map(item=>[item.id,item]));
+  for(const [id,mesh]of productViews){
+    const item=byId.get(id);
+    if(!item){
+      mesh.removeFromParent();productViews.delete(id);
+      for(let i=0;i<localHeldProducts.length;i++)if(localHeldProducts[i]===id)localHeldProducts[i]=null;
+      continue;
+    }
+    if(mesh.parent===scene){
+      mesh.position.set(item.x,item.y,item.z);
+      mesh.visible=!item.heldBy;
+    }else if(!item.heldBy){
+      mesh.removeFromParent();scene.add(mesh);
+      mesh.position.set(item.x,item.y,item.z);mesh.visible=true;
+    }
+  }
+  for(const item of gameState.products){
+    if(productViews.has(item.id))continue;
+    const mesh=new THREE.Group();
+    const shell=new THREE.Mesh(productGeometry,productMaterials[item.color%productMaterials.length]);
+    const band=new THREE.Mesh(productBandGeometry,productBandMaterial);
+    mesh.add(shell,band);band.position.y=.02;mesh.userData.productId=item.id;
+    mesh.position.set(item.x,item.y,item.z);mesh.visible=!item.heldBy;
+    scene.add(mesh);productViews.set(item.id,mesh);
+  }
+  for(let i=0;i<localHeldProducts.length;i++){
+    const id=localHeldProducts[i];
+    if(!id)continue;
+    const item=byId.get(id),hand=hands[i],mesh=productViews.get(id);
+    if(!item||item.heldBy!==peer?.id||!mesh){
+      if(hand&&mesh?.parent===hand.glove){mesh.removeFromParent();scene.add(mesh);mesh.visible=false;}
+      localHeldProducts[i]=null;if(hand)hand.heldProductId=null;
+    }
+  }
+}
+function closestProduct(position,maxDistance=.55){
+  let best=null,distance=maxDistance;
+  for(const item of gameState.products){
+    if(item.heldBy)continue;
+    const d=V(item.x,item.y,item.z).distanceTo(position);
+    if(d<distance){distance=d;best=item;}
+  }
+  return best;
+}
+for(const task of TASK_DEFS) {
+  if(task.id==='register')continue;
+  if(task.id==='spill'){
+    const puddle=new THREE.Mesh(new THREE.CircleGeometry(.5,20),
+      new THREE.MeshStandardMaterial({color:0x6c8e8c,roughness:.25,metalness:.1}));
+    puddle.rotation.x=-Math.PI/2;puddle.position.copy(task.pos).y=.012;scene.add(puddle);
+  }else if(task.id==='trash'){
+    const bin=new THREE.Mesh(new THREE.CylinderGeometry(.3,.25,.8,12),
+      new THREE.MeshStandardMaterial({color:0x343a3c,roughness:.92}));
+    bin.position.copy(task.pos).y=.4;scene.add(bin);
+    box(task.pos.x,.85,task.pos.z,.5,.12,.5,0x171a1b,false);
+  }else if(task.id==='restock'){
+    box(task.pos.x,.35,task.pos.z,.85,.7,.8,0x795b3d,false);
+    for(let i=0;i<3;i++)addProduct(task.pos.x-.2+i*.2,.85,task.pos.z,.12,.2,.12,productColors[i]);
+  }else if(task.id==='freezer'){
+    for(let i=0;i<3;i++)box(task.pos.x+.3,task.pos.y-.55+i*.28,task.pos.z,.35,.2,.35,productColors[i],false);
+  }else if(task.id==='inventory'){
+    box(task.pos.x,.8,task.pos.z,.42,.06,.55,0xb9c6c7,false);
+    box(task.pos.x,.85,task.pos.z,.05,.04,.08,0x263b4c,false);
+  }else if(task.id==='organize'){
+    box(task.pos.x,.35,task.pos.z,.55,.7,.6,0x6d777e,false);
+    for(let i=0;i<3;i++)addProduct(task.pos.x-.15+i*.15,.82,task.pos.z,.12,.16,.13,productColors[i+2]);
+  }else if(task.id==='bathroom'){
+    const sign=box(task.pos.x,.25,task.pos.z,.55,.5,.05,0x456876,false);
+    sign.rotation.y=Math.PI/2;
+  }
+  const marker=new THREE.Mesh(new THREE.SphereGeometry(.13,10,8),
+    new THREE.MeshStandardMaterial({color:0xe1bb64,emissive:0x43310d,roughness:.7}));
+  marker.position.copy(task.pos).y+=.15; scene.add(marker);
+  interactable(task.id,task.verb,task.pos,task.id,marker);
+}
+  const lightSwitch=box(-19.72,1.65,2,.08,.24,.16,0xddd5bb,false);
+  interactable('light-switch','Toggle store lights',V(-19.1,1.6,2),'switch',lightSwitch);
+const entranceDoors=[];
+for(const [id,x,interactX,sign] of [['lock--2',-4,-7.2,-1],['lock-2',4,7.2,1]]) {
+  const door=box(x,1.5,16.75,8,3,.12,0x8d897f,false);
+  door.rotation.y=sign*Math.PI/2;entranceDoors.push({id,door,x});
+  interactable(id,'Lock entrance door',V(interactX,1,16),'lock',door);
+}
+for(const [id,label,pos] of [
+  ['hide-stock','Hide in the stock room',V(-14,1,-11)],
+  ['hide-break','Hide in the break room',V(-14,1,-13)],
+  ['hide-freezer','Hide in the freezer',V(-18,1,-2)],
+  ['hide-bathroom','Hide in a bathroom stall',V(12,1,-7)],
+  ['register-1','Work register 1',V(-12,1,13)],
+  ['register-2','Work register 2',V(-5,1,13)],
+  ['register-3','Work register 3',V(3,1,13)],
+  ['register-4','Work register 4',V(10,1,13)]
+]) {
+  let sign=null;
+  if(id.startsWith('register')){
+    sign=new THREE.Mesh(new THREE.BoxGeometry(.22,.12,.1),new THREE.MeshStandardMaterial({color:0x37a77a,roughness:.65}));
+    sign.position.copy(pos).y+=.8;scene.add(sign);
+  }
+  interactable(id,label,pos,id.startsWith('hide')?'hide':id.startsWith('register')?'register':id,sign);
+}
+const boardCanvas=document.createElement('canvas'); boardCanvas.width=512; boardCanvas.height=384;
+const boardContext=boardCanvas.getContext('2d');
+const boardTexture=new THREE.CanvasTexture(boardCanvas);
+const boardMesh=new THREE.Mesh(new THREE.PlaneGeometry(2.5,1.85),
+  new THREE.MeshBasicMaterial({map:boardTexture,side:THREE.DoubleSide}));
+boardMesh.position.set(-19.65,2.1,10); boardMesh.rotation.y=Math.PI/2; scene.add(boardMesh);
+function drawBoard(){
+  const c=boardContext;c.fillStyle='#15202a';c.fillRect(0,0,512,384);
+  c.fillStyle='#f1d69a';c.font='bold 28px sans-serif';c.fillText('NIGHT SHIFT TASKS',20,38);
+  c.fillStyle='#dbe7ef';c.font='bold 22px sans-serif';
+  const labels={open:'STORE OPEN',closing:'LOCK THE ENTRANCE',afterhours:'AFTER HOURS',hunt:'SOMETHING IS INSIDE'};
+  c.fillText(labels[gameState.phase]||'SHIFT COMPLETE',20,74);
+  c.font='18px sans-serif';let y=112;
+  for(const task of TASK_DEFS){
+    const done=gameState.complete.includes(task.id);
+    c.fillStyle=done?'#79c58a':'#d9dee2';
+    c.fillText(`${done?'✓':'○'} ${task.title}`,24,y);y+=31;
+  }
+  c.fillStyle='#f3c97d';c.font='bold 20px sans-serif';
+  c.fillText(`${gameState.complete.length}/8 complete`,20,366);
+  boardTexture.needsUpdate=true;
+}
+drawBoard();
+const customerViews=new Map(),customerPool=[];
+function makeCustomer(id,color=0x52677a){
+  const person=makeHuman(color);
+  const basket= new THREE.Group();
+  const basketBody=new THREE.Mesh(new THREE.BoxGeometry(.34,.24,.28),
+    new THREE.MeshStandardMaterial({color:0x66756c,roughness:.9,wireframe:true}));
+  basketBody.position.set(.36,.7,-.1);basket.add(basketBody);
+  for(let i=0;i<5;i++){
+    const item=box(0,0,0,.09,.16,.09,productColors[(id+i)%productColors.length],false);
+    item.position.set(.3+(i%3)*.08,.86+Math.floor(i/3)*.14,-.11);basket.add(item);
+  }
+  basket.userData.items=basket.children.slice(1);
+  person.add(basket);
+  const sign=nameTag('SHOPPER'); sign.scale.set(.7,.18,1);sign.position.y=1.95;person.add(sign);
+  scene.add(person);return person;
+}
+function createCustomer(serial){
+  const customer={
+    id:serial,x:0,z:22,targetX:serial%2?2:-2,targetZ:13,
+    scanned:0,items:3+(serial%3),state:'entering',wait:0
+  };
+  customerViews.set(serial,makeCustomer(serial,productColors[serial%productColors.length]));
+  return customer;
+}
+function updateCustomerViews(){
+  const live=new Set(gameState.customers.map(c=>c.id));
+  for(const [id,view] of customerViews) if(!live.has(id)){
+    scene.remove(view);customerViews.delete(id);customerPool.push(view);
+  }
+  for(const customer of gameState.customers){
+    let view=customerViews.get(customer.id);
+    if(!view){
+      view=customerPool.pop()||makeCustomer(customer.id,productColors[customer.id%productColors.length]);
+      view.userData.fabric.color.setHex(productColors[customer.id%productColors.length]);
+      scene.add(view);customerViews.set(customer.id,view);
+    }
+    view.position.set(customer.x,0,customer.z);
+    const yaw=Math.atan2(customer.targetX-customer.x,customer.z-customer.targetZ);
+    view.rotation.y=yaw;
+    animateLegs(view,customer.state==='checkout'?0:.7,performance.now()/1000+customer.id);
+    const basket=view.children.find(child=>child.userData.items);
+    basket?.userData.items.forEach((item,index)=>{item.visible=index>=customer.scanned;});
+  }
+}
+const monster=makeHuman(0x090b0c);
+monster.userData.fabric.color.set(0x080a0b);
+monster.userData.head.material.color.set(0x17191c);
+monster.scale.set(1.18,1.14,1.18);monster.visible=false;scene.add(monster);
+for(const x of [-.055,.055]){
+  const eye=new THREE.Mesh(new THREE.SphereGeometry(.025,8,6),
+    new THREE.MeshBasicMaterial({color:0xb82018}));
+  eye.position.set(x,1.65,-.115);monster.add(eye);
+}
+const monsterLight=new THREE.PointLight(0xb51f17,0,5,2);scene.add(monsterLight);
+function playTone(frequency=180,duration=.2,volume=.035,type='sine'){
+  try{
+    audioContext ||= new (window.AudioContext||window.webkitAudioContext)();
+    if(audioContext.state==='suspended')audioContext.resume();
+    const osc=audioContext.createOscillator(),gain=audioContext.createGain();
+    osc.type=type;osc.frequency.setValueAtTime(frequency,audioContext.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(30,frequency*.72),audioContext.currentTime+duration);
+    gain.gain.setValueAtTime(volume,audioContext.currentTime);
+    gain.gain.exponentialRampToValueAtTime(.001,audioContext.currentTime+duration);
+    osc.connect(gain);gain.connect(audioContext.destination);osc.start();osc.stop(audioContext.currentTime+duration);
+  }catch(e){console.warn('Audio playback unavailable',e);}
+}
+function renderHud(){
+  const phaseNames={open:'NIGHT SHIFT — OPEN',closing:'STORE CLOSING — LOCK BOTH DOORS',
+    afterhours:'AFTER HOURS — STAY TOGETHER',hunt:'IT FOUND THE STORE'};
+  $('phase').textContent=phaseNames[gameState.phase]||'SHIFT COMPLETE';
+  $('tasks').textContent=gameState.phase==='open'
+    ? `${gameState.complete.length}/8 tasks · ${gameState.customers.filter(c=>c.state==='checkout').length} customers at checkout · ${gameState.event}`
+    : gameState.phase==='closing'
+      ? `${gameState.closingLocks}/2 entrance doors locked · ${gameState.event}`
+      : `${gameState.event} · ${localHiding?'HIDDEN — squeeze trigger to leave hiding':''}`;
+  drawBoard();
+}
+function serializeGame(){
+  return {
+    t:'game',phase:gameState.phase,complete:gameState.complete,scanCount:gameState.scanCount,
+    closingLocks:gameState.closingLocks,clock:gameState.clock,event:gameState.event,
+    eventUntil:gameState.eventUntil,customers:gameState.customers,products:gameState.products,monster:gameState.monster,
+    hidden:gameState.hidden,lightsOn:gameState.lightsOn
+  };
+}
+function applyGamePacket(d){
+  if(!d||!['open','closing','afterhours','hunt'].includes(d.phase)||
+     !Array.isArray(d.complete)||!Array.isArray(d.customers)||!Array.isArray(d.products)||!d.monster)return;
+  const previousEvent=gameState.event;
+  gameState.phase=d.phase;gameState.complete=d.complete.filter(id=>TASK_DEFS.some(task=>task.id===id));
+  gameState.scanCount=Number.isFinite(d.scanCount)?d.scanCount:0;
+  gameState.closingLocks=Number.isFinite(d.closingLocks)?d.closingLocks:0;
+  gameState.clock=Number.isFinite(d.clock)?d.clock:0;
+  gameState.event=typeof d.event==='string'?d.event:'';
+  gameState.eventUntil=Number.isFinite(d.eventUntil)?d.eventUntil:0;
+  gameState.customers=d.customers.filter(c=>Number.isFinite(c.x)&&Number.isFinite(c.z));
+  gameState.products=d.products.filter(item=>typeof item.id==='string'&&Number.isFinite(item.x)&&
+    Number.isFinite(item.y)&&Number.isFinite(item.z)&&Number.isInteger(item.color)&&
+    item.color>=0&&item.color<productMaterials.length);
+  gameState.monster=d.monster;
+  gameState.hidden=Array.isArray(d.hidden)?d.hidden:[];
+  gameState.lightsOn=d.lightsOn!==false;
+  syncEntranceDoors();
+  if(gameState.event!==previousEvent){
+    if(/scanned|scan/i.test(gameState.event))playTone(760,.09,.035,'square');
+    else if(/creak|footstep|wrong|door|inside|found|rattles|scrapes/i.test(gameState.event))
+      playTone(76,.65,.045,'sawtooth');
+    if(/cart rolls/i.test(gameState.event))propsToMove[0].position.x+=2.2;
+    if((gameState.phase==='afterhours'||gameState.phase==='hunt')&&
+       !gameState.event.startsWith('Stay together'))scareFlickerUntil=performance.now()+1.4;
+  }
+  for(const task of TASK_DEFS){
+    const marker=interactables.find(item=>item.id===task.id)?.mesh;
+    if(marker?.material?.color)marker.material.color.set(gameState.complete.includes(task.id)?0x47bc79:0xe1bb64);
+  }
+  updateCustomerViews();syncProductViews();renderHud();
+}
+function broadcastGame(){
+  const packet=serializeGame();
+  for(const a of others.values()) if(a.conn?.open) a.conn.send(packet);
+}
+function changePhase(phase,event){
+  gameState.phase=phase;gameState.event=event;gameState.eventUntil=gameState.clock+6;
+  if(phase==='closing')playTone(220,.7,.06,'triangle');
+  if(phase==='afterhours'){gameState.clock=0;nextScare=16;playTone(70,2,.1,'sawtooth');}
+  renderHud();broadcastGame();
+}
+function completeTask(id){
+  if(gameState.phase!=='open'||gameState.complete.includes(id))return;
+  gameState.complete.push(id);playTone(540,.14,.04,'triangle');
+  const marker=interactables.find(item=>item.id===id)?.mesh;
+  if(marker?.material?.color)marker.material.color.set(0x47bc79);
+  gameState.event=`Completed: ${TASK_DEFS.find(t=>t.id===id)?.title||id}`;
+  gameState.eventUntil=gameState.clock+5;
+  if(gameState.complete.length>=TASK_DEFS.length){
+    gameState.customers=[];gameState.products=[];updateCustomerViews();syncProductViews();
+    changePhase('closing','The store is closed. Lock both entrance doors.');
+  }
+}
+function applyAction(id,actor,productId=null){
+  if(!isHost)return;
+  const actionTarget=interactables.find(item=>item.id===id);
+  const actorPosition=actor===peer?.id?rig.position:others.get(actor)?.targetPosition;
+  if(!actionTarget||!actorPosition||actionTarget.pos.distanceTo(actorPosition)>2.5)return;
+  if(id==='lock--2'){
+    if(gameState.phase==='closing'&&!(gameState.closingLocks&1)){
+      gameState.closingLocks|=1;playTone(120,.25,.04,'triangle');
+      closeEntranceDoor(id);
+    }
+  }else if(id==='lock-2'){
+    if(gameState.phase==='closing'&&!(gameState.closingLocks&2)){
+      gameState.closingLocks|=2;playTone(120,.25,.04,'triangle');
+      closeEntranceDoor(id);
+    }
+  }else if(id.startsWith('hide-')){
+    return;
+  }else if(id.startsWith('register-')){
+    const customer=gameState.customers.find(c=>c.state==='checkout'&&c.registerId===id);
+    const product=gameState.products.find(item=>item.id===productId);
+    const held=actor===peer?.id?localHeldProducts:others.get(actor)?.heldProducts;
+    if(gameState.phase!=='open'){gameState.event='The registers are closed.';gameState.eventUntil=gameState.clock+3;}
+    else if(!customer){gameState.event='No customer is at this register yet.';gameState.eventUntil=gameState.clock+3;}
+    else if(!product||product.customerId!==customer.id||product.registerId!==id||
+      product.heldBy!==actor||!held?.includes(product.id)){
+      gameState.event='Pick up one of this customer’s items before scanning.';gameState.eventUntil=gameState.clock+3;
+    }
+    else{
+      gameState.products=gameState.products.filter(item=>item.id!==product.id);
+      if(actor===peer.id){
+        const handIndex=localHeldProducts.indexOf(product.id);
+        if(handIndex>=0){localHeldProducts[handIndex]=null;hands[handIndex].heldProductId=null;}
+      }else{
+        const handIndex=others.get(actor).heldProducts.indexOf(product.id);
+        if(handIndex>=0)others.get(actor).heldProducts[handIndex]=null;
+      }
+      customer.scanned++;
+      syncProductViews();
+      gameState.scanCount++;
+      playTone(760,.09,.035,'square');
+      if(customer.scanned>=customer.items){
+        const servedId=customer.id;gameState.customers=gameState.customers.filter(c=>c.id!==servedId);
+        completeTask('register');
+        gameState.event='Order complete. Customer served.';
+        gameState.eventUntil=gameState.clock+4;
+      }else{
+        gameState.event=`Scanned ${customer.scanned}/${customer.items} items. Scan the next product.`;
+        gameState.eventUntil=gameState.clock+4;
+      }
+    }
+  }else if(id==='light-switch'){
+    gameState.lightsOn=!gameState.lightsOn;
+    gameState.event=gameState.lightsOn?'The lights come back on.':'The store lights click off.';
+    gameState.eventUntil=gameState.clock+4;playTone(gameState.lightsOn?360:90,.2,.04,'triangle');
+  }else if(id==='restock'||id==='freezer'||id==='inventory'||id==='trash'||
+           id==='organize'||id==='spill'||id==='bathroom'){
+    if(gameState.phase==='open') completeTask(id);
+    else {gameState.event='That task is already finished.';gameState.eventUntil=gameState.clock+3;}
+  }
+  if(gameState.phase==='closing'&&gameState.closingLocks===3)
+    changePhase('afterhours','Both doors are locked. Something creaks in the stock room.');
+  renderHud();broadcastGame();
+}
+function sendAction(id,productId=null){
+  if(!peer)return;
+  if(isHost)applyAction(id,peer.id,productId);
+  else{
+    const hostAvatar=others.get(activeRoomId);
+    if(hostAvatar?.conn?.open)hostAvatar.conn.send({t:'action',id,productId});
+  }
+}
+function toggleHide(id){
+  if(gameState.phase!=='afterhours'&&gameState.phase!=='hunt')return;
+  localHiding=!localHiding;
+  if(localHiding){
+    const point=interactables.find(item=>item.id===id)?.pos;
+    if(point){rig.position.x=point.x;rig.position.z=point.z;}
+    playerHuman.visible=false;playTone(110,.35,.035);
+  }else{playerHuman.visible=renderer.xr.isPresenting;playTone(220,.25,.025);}
+}
+function interact(id,productId=null){
+  if(id.startsWith('hide-')){toggleHide(id);return;}
+  sendAction(id,productId);
+}
+function closeEntranceDoor(id){
+  const entry=entranceDoors.find(item=>item.id===id);if(!entry||entry.collider)return;
+  entry.door.rotation.y=0;
+  const collider=new THREE.Box3().setFromCenterAndSize(V(entry.x,1.5,16.75),V(8,3,.16));
+  solids.push(collider);entry.collider=collider;
+}
+function syncEntranceDoors(){
+  for(const entry of entranceDoors){
+    const locked=entry.id==='lock--2'?!!(gameState.closingLocks&1):!!(gameState.closingLocks&2);
+    if(locked)closeEntranceDoor(entry.id);
+    else{
+      entry.door.rotation.y=entry.x<0?-Math.PI/2:Math.PI/2;
+      if(entry.collider){const index=solids.indexOf(entry.collider);if(index>=0)solids.splice(index,1);entry.collider=null;}
+    }
+  }
+}
+function closestInteraction(position,maxDistance=1.45){
+  let closest=null,best=maxDistance;
+  for(const item of interactables){
+    if(item.kind==='hide'&&gameState.phase!=='afterhours'&&gameState.phase!=='hunt')continue;
+    if(item.kind!=='hide'&&item.id.startsWith('lock-')&&gameState.phase!=='closing')continue;
+    if(TASK_DEFS.some(t=>t.id===item.id)&&gameState.complete.includes(item.id))continue;
+    const distance=item.pos.distanceTo(position);
+    if(distance<best){best=distance;closest=item;}
+  }
+  return closest;
+}
+function updatePrompt(){
+  const probe=renderer.xr.isPresenting?hands.map(h=>h.glove.position).filter((_,i)=>hands[i].pad)
+    .reduce((best,p)=>{const d=closestInteraction(p);return d&&(!best||d.pos.distanceTo(p)<best.pos.distanceTo(p))?d:best;},null)
+    :closestInteraction(camera.getWorldPosition(V()),2.2);
+  $('prompt').textContent=probe?`Reach toward ${probe.label}; grip to pick up items, trigger to interact.`
+    :'Grip: pick up/drop · Trigger: interact · H: hide/reveal after-hours';
+}
+function processTaskInput(){
+  for(const h of hands){
+    if(!h.pad)continue;
+    const trigger=h.pad.buttons?.[0];
+    const pressed=!!trigger&&(trigger.pressed||trigger.value>.72);
+    if(pressed&&!h.triggerDown){
+      const target=closestInteraction(h.glove.position,1.55);
+      if(target){
+        const productId=target.id.startsWith('register-')?h.heldProductId:null;
+        interact(target.id,productId);h.pad.hapticActuators?.[0]?.pulse?.(.15,35)?.catch?.(()=>{});
+      }
+    }
+    h.triggerDown=pressed;
+  }
+}
+function processProductInput(){
+  for(let i=0;i<hands.length;i++){
+    const h=hands[i];if(!h.pad)continue;
+    const grip=h.pad.buttons?.[1],pressed=!!grip&&(grip.pressed||grip.value>.72);
+    if(pressed&&!h.gripDown){
+      if(h.heldProductId){
+        const item=gameState.products.find(product=>product.id===h.heldProductId);
+        const mesh=productViews.get(h.heldProductId);
+        if(item){
+          item.heldBy=null;item.heldHand=-1;
+          item.x=h.glove.position.x;item.y=h.glove.position.y;item.z=h.glove.position.z;
+        }
+        if(mesh){mesh.removeFromParent();scene.add(mesh);mesh.position.copy(h.glove.position);}
+        localHeldProducts[i]=null;h.heldProductId=null;
+        playTone(180,.08,.02,'triangle');
+      }else{
+        const item=closestProduct(h.glove.position),mesh=item&&productViews.get(item.id);
+        if(item&&!item.heldBy&&mesh){
+          item.heldBy=peer?.id||'local';item.heldHand=i;
+          localHeldProducts[i]=item.id;h.heldProductId=item.id;
+          mesh.removeFromParent();h.glove.add(mesh);
+          mesh.position.set(0,0,-.17);mesh.rotation.set(0,0,0);
+          playTone(350,.09,.02,'triangle');
+        }
+      }
+    }
+    h.gripDown=pressed;
+  }
+}
+function resetShift(){
+  gameState.phase='open';gameState.complete=[];gameState.scanCount=0;gameState.closingLocks=0;
+  gameState.clock=0;gameState.event='The store is open. Your shift has started.';
+  gameState.eventUntil=0;gameState.nextCustomer=5;gameState.customerSerial=0;
+  gameState.customers=[];gameState.products=[];gameState.monster={active:false,x:18,z:-15,seen:false};gameState.hidden=[];
+  gameState.lightsOn=true;
+  localHiding=false;playerSlots.clear();localHeldProducts.fill(null);
+  hands.forEach(hand=>hand.heldProductId=null);
+  nextScare=28;scareFlickerUntil=0;monsterPath=[];monsterTargetId='';nextMonsterPathTime=0;
+  propsToMove[0].position.set(-.5,.25,4.6);
+  propsToMove[1].position.set(.6,.25,-5.2);
+  for(const task of TASK_DEFS){
+    const marker=interactables.find(item=>item.id===task.id)?.mesh;
+    if(marker?.material?.color)marker.material.color.set(0xe1bb64);
+  }
+  for(const doorId of ['lock--2','lock-2']){
+    const entry=entranceDoors.find(item=>item.id===doorId);
+    if(entry){
+      entry.door.rotation.y=entry.x<0?-Math.PI/2:Math.PI/2;
+      if(entry.collider){const index=solids.indexOf(entry.collider);if(index>=0)solids.splice(index,1);entry.collider=null;}
+    }
+  }
+  updateCustomerViews();syncProductViews();renderHud();
+}
+let scareFlickerUntil=0,nextFootstep=0;
+let nextAmbientTone=0;
+let monsterPath=[],monsterPathIndex=0,nextMonsterPathTime=0,monsterTargetId='';
+const propsToMove=[
+  box(-.5,.25,4.6,.32,.5,.32,0xb85d3b,false),
+  box(.6,.25,-5.2,.32,.5,.32,0xd3bb47,false)
+];
+function updateHostGame(dt,now){
+  if(!isHost||!peer)return;
+  if(gameState.phase==='open'){
+    gameState.clock+=dt;
+    if(gameState.clock>=gameState.nextCustomer&&gameState.customers.length<5){
+      const id=++gameState.customerSerial;
+      const lane=[-12,-5,3,10][id%4];
+      const registerId=`register-${id%4+1}`,items=3+id%3;
+      gameState.customers.push({id,x:0,z:22,targetX:lane,targetZ:13,registerId,
+        scanned:0,items,state:'entering',wait:0});
+      for(let i=0;i<items;i++)gameState.products.push({
+        id:`${id}-${i}`,customerId:id,registerId,x:lane+(i%3-1)*.2,
+        y:1.22,z:12.05+Math.floor(i/3)*.4,color:(id+i)%productColors.length,
+        heldBy:null,heldHand:-1
+      });
+      gameState.nextCustomer=gameState.clock+9+(id%5)*2;
+    }
+    for(const customer of gameState.customers){
+      if(customer.state==='leaving'){
+        customer.targetX=0;customer.targetZ=22;
+      }else if(customer.state==='checkout')customer.wait+=dt;
+      if(customer.state==='checkout'&&customer.wait>65)customer.state='leaving';
+      const dx=customer.targetX-customer.x,dz=customer.targetZ-customer.z;
+      const distance=Math.hypot(dx,dz);
+      if(distance<.45){
+        if(customer.state==='entering')customer.state='checkout';
+        else if(customer.state==='leaving')customer.remove=true;
+      }else{
+        const speed=customer.state==='leaving'?.8:.62;
+        customer.x+=dx/distance*speed*dt;customer.z+=dz/distance*speed*dt;
+      }
+    }
+    const leaving=new Set(gameState.customers.filter(c=>c.remove).map(c=>c.id));
+    gameState.customers=gameState.customers.filter(c=>!c.remove);
+    if(leaving.size)gameState.products=gameState.products.filter(item=>!leaving.has(item.customerId));
+  }
+  if(gameState.phase==='afterhours'||gameState.phase==='hunt'){
+    gameState.clock+=dt;
+    if(gameState.eventUntil&&gameState.clock>=gameState.eventUntil){
+      gameState.event='Stay together. Something is moving in the dark.';
+      gameState.eventUntil=0;
+    }
+    if(gameState.clock>nextScare){
+      const events=[
+        'A fluorescent light buzzes overhead.',
+        'Something scrapes across the stock-room floor.',
+        'Heavy footsteps stop just beyond the freezer.',
+        'A shopping cart rolls by itself in aisle four.',
+        'The loading door rattles from the outside.',
+        'A distant checkout scanner beeps once.'
+      ];
+      gameState.event=events[Math.random()*events.length|0];
+      gameState.eventUntil=gameState.clock+5;nextScare=gameState.clock+15+Math.random()*13;
+      scareFlickerUntil=now+1.4;
+      playTone(55+Math.random()*55,1.4,.045,'sawtooth');
+      if(gameState.event.includes('cart'))propsToMove[0].position.x+=2.2;
+      if(gameState.event.includes('loading'))playTone(42,.8,.075,'triangle');
+      renderHud();
+    }
+    if(gameState.clock>70&&gameState.phase==='afterhours'){
+      changePhase('hunt','The loading dock door opens. Something is coming inside.');
+      gameState.monster.active=true;gameState.monster.x=18;gameState.monster.z=-15;
+      monsterPath=[];nextMonsterPathTime=0;
+    }
+    if(gameState.monster.active){
+      let target=null,best=Infinity;
+      const localDistance=Math.hypot(rig.position.x-gameState.monster.x,rig.position.z-gameState.monster.z);
+      if(!localHiding){target={x:rig.position.x,z:rig.position.z,local:true};best=localDistance-Math.min(velocity.length(),8)*1.3;}
+      for(const [id,a] of others){
+        if(a.hidden||!a.hasPose)continue;
+        const d=Math.hypot(a.targetPosition.x-gameState.monster.x,a.targetPosition.z-gameState.monster.z);
+        const score=d-a.noise*1.3;
+        if(score<best){best=score;target={x:a.targetPosition.x,z:a.targetPosition.z,id};}
+      }
+      if(target){
+        const dx=target.x-gameState.monster.x,dz=target.z-gameState.monster.z,distance=Math.hypot(dx,dz);
+        if(now>nextMonsterPathTime||target.id!==monsterTargetId||!monsterPath.length){
+          monsterPath=findMonsterPath(gameState.monster.x,gameState.monster.z,target.x,target.z);
+          monsterPathIndex=0;monsterTargetId=target.id||'local';nextMonsterPathTime=now+1200;
+        }
+        const waypoint=monsterPath[monsterPathIndex];
+        if(waypoint){
+          const wx=waypoint.x-gameState.monster.x,wz=waypoint.z-gameState.monster.z,wd=Math.hypot(wx,wz);
+          if(wd<.25)monsterPathIndex++;
+          else{
+            const speed=distance<9?1.8:1.25,step=Math.min(wd,speed*dt);
+            gameState.monster.x+=wx/wd*step;gameState.monster.z+=wz/wd*step;
+          }
+        }
+        if(distance<1.15){
+          if(target.local){
+            localHiding=false;rig.position.set(0,0,4);velocity.set(0,0,0);playerHuman.visible=true;
+            gameState.event='It caught you, but your coworkers pulled you away.';
+            gameState.monster.x=18;gameState.monster.z=-15;
+          }else{
+            const victim=others.get(target.id);
+            victim?.conn?.send({t:'caught'});
+            victim.hidden=false;gameState.monster.x=18;gameState.monster.z=-15;
+            gameState.event='A scream echoes through the aisles.';
+          }
+          monsterPath=[];monsterTargetId='';nextMonsterPathTime=0;
+          gameState.eventUntil=gameState.clock+5;playTone(48,1.2,.1,'sawtooth');
+        }
+      }
+    }
+  }
+  gameState.hidden=[...others].filter(([,a])=>a.hidden).map(([id])=>id);
+  if(now-lastCustomerVisual>100){lastCustomerVisual=now;updateCustomerViews();}
+  if(now-lastGameBroadcast>250){
+    lastGameBroadcast=now;syncProductViews();broadcastGame();renderHud();
+  }
+}
+function findMonsterPath(startX,startZ,targetX,targetZ){
+  const minX=-19,minZ=-16,width=39,height=33;
+  const index=(x,z)=>z*width+x;
+  const clampX=x=>Math.max(0,Math.min(width-1,Math.round(x-minX)));
+  const clampZ=z=>Math.max(0,Math.min(height-1,Math.round(z-minZ)));
+  const blocked=new Uint8Array(width*height);
+  const footprint=new THREE.Box3();
+  for(let z=0;z<height;z++)for(let x=0;x<width;x++){
+    const wx=minX+x,wz=minZ+z;
+    footprint.min.set(wx-.28,.02,wz-.28);footprint.max.set(wx+.28,1.8,wz+.28);
+    if(solids.some(s=>footprint.intersectsBox(s)))blocked[index(x,z)]=1;
+  }
+  let sx=clampX(startX),sz=clampZ(startZ),gx=clampX(targetX),gz=clampZ(targetZ);
+  const nearestOpen=(x,z)=>{
+    if(!blocked[index(x,z)])return{x,z};
+    for(let r=1;r<5;r++)for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
+      const nx=x+dx,nz=z+dz;
+      if(nx>=0&&nx<width&&nz>=0&&nz<height&&!blocked[index(nx,nz)])return{x:nx,z:nz};
+    }
+    return{x,z};
+  };
+  ({x:sx,z:sz}=nearestOpen(sx,sz));({x:gx,z:gz}=nearestOpen(gx,gz));
+  const start=index(sx,sz),goal=index(gx,gz),previous=new Int32Array(width*height).fill(-1);
+  if(start===goal)return[{x:targetX,z:targetZ}];
+  const queue=new Int32Array(width*height);let read=0,write=0;queue[write++]=start;previous[start]=start;
+  const offsets=[[1,0],[-1,0],[0,1],[0,-1]];
+  while(read<write&&previous[goal]===-1){
+    const current=queue[read++],x=current%width,z=Math.floor(current/width);
+    for(const [dx,dz]of offsets){
+      const nx=x+dx,nz=z+dz;if(nx<0||nx>=width||nz<0||nz>=height)continue;
+      const next=index(nx,nz);if(blocked[next]||previous[next]!==-1)continue;
+      previous[next]=current;queue[write++]=next;
+    }
+  }
+  if(previous[goal]===-1)return[{x:targetX,z:targetZ}];
+  const path=[];for(let current=goal;current!==start;current=previous[current]){
+    path.push({x:minX+current%width,z:minZ+Math.floor(current/width)});
+  }
+  return path.reverse();
+}
+function updateMonsterVisual(dt){
+  const active=!!gameState.monster.active;
+  monster.visible=active;
+  if(active){
+    monster.position.lerp(V(gameState.monster.x,0,gameState.monster.z),1-Math.exp(-dt*6));
+    const dx=rig.position.x-monster.position.x,dz=rig.position.z-monster.position.z;
+    monster.rotation.y=Math.atan2(dx,dz);
+    monsterLight.position.set(monster.position.x,1.7,monster.position.z);
+    monsterLight.intensity=gameState.phase==='hunt'?1.2:0;
+    const distance=Math.hypot(rig.position.x-monster.position.x,rig.position.z-monster.position.z);
+    if(gameState.phase==='hunt'&&distance<13&&performance.now()>nextFootstep){
+      playTone(62,.16,.018,'triangle');nextFootstep=performance.now()+(distance<5?700:1500);
+    }
+  }else monsterLight.intensity=0;
+  if((gameState.phase==='afterhours'||gameState.phase==='hunt')&&performance.now()>nextAmbientTone){
+    playTone(39,2.4,.008,'sine');nextAmbientTone=performance.now()+22000;
+  }
+  if(performance.now()<scareFlickerUntil){
+    const flicker=Math.random()<.45?.12:1;
+    storeLights.forEach(light=>{
+      light.userData.baseIntensity??=light.intensity;
+      light.intensity=light.userData.baseIntensity*(gameState.lightsOn?flicker:.02);
+    });
+  }else{
+    storeLights.forEach(light=>{
+      light.userData.baseIntensity??=light.intensity;
+      light.intensity=light.userData.baseIntensity*(gameState.lightsOn?1:.08);
+    });
+  }
+}
+addEventListener('keydown',e=>{
+  if(e.repeat)return;
+  if(e.key.toLowerCase()==='e'){
+    const target=closestInteraction(camera.getWorldPosition(V()),2.4);
+    if(target)interact(target.id);
+  }
+  if(e.key.toLowerCase()==='h'&&(gameState.phase==='afterhours'||gameState.phase==='hunt'))
+    toggleHide('hide-stock');
+});
 const velocity = V(); let history = [], grounded = false, canTurn = true;
 
 // Segment against boxes grown by the hand radius. Returns where the hand stops.
@@ -189,6 +1066,15 @@ function updateHands(){
     h.arm.visible = visible;
     if (!visible) continue;
     if (!h.planted) h.grip.getWorldPosition(h.glove.position);
+    h.grip.getWorldQuaternion(h.glove.quaternion);
+    const triggerValue=h.pad.buttons?.[0]?.value||0;
+    const thumbValue=Math.max(h.pad.buttons?.[1]?.value||0,h.pad.buttons?.[4]?.value||0,
+      h.pad.buttons?.[5]?.value||0);
+    h.fingers.forEach((finger,index)=>{
+      const curl=index===1?triggerValue:Math.max(triggerValue*.18,thumbValue*.7);
+      finger.rotation.x=curl*1.15;
+    });
+    h.thumbJoint.rotation.y=(h.side==='left'?-1:1)*thumbValue*.9;
     shoulder.set(h.side==='left' ? -.19 : .19,-.32,.08).applyQuaternion(headRotation).add(headPosition);
     wrist.copy(h.glove.position);
     armDirection.subVectors(wrist,shoulder);
@@ -237,7 +1123,8 @@ function locomotion(dt){
 
   const right = hands.find(h => h.side==='right');
   const axes = right?.pad?.axes;
-  const x = axes ? (axes.length>=4 ? axes[2] : axes[0]) : 0;
+  const stickX=axes?.[0]??0;
+  const x=axes?(Math.abs(stickX)>.15||axes.length<4?stickX:(axes[2]??0)):0;
   if (Math.abs(x)<.3) canTurn = true;
   else if (canTurn && Math.abs(x)>.7) {
     canTurn = false;
@@ -249,9 +1136,9 @@ function locomotion(dt){
 }
 
 // ---------- multiplayer: every player connects to every other ----------
-const PREFIX = 'nightshift-b3-';
-const MAX_PLAYERS = 4, ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-const SPAWNS = [[0,0,4],[1.2,0,4],[-1.2,0,4],[0,0,2.5]];
+const PREFIX = 'nightshift-b4-';
+const MAX_PLAYERS = 6, ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const SPAWNS = [[0,0,4],[2,0,4],[-2,0,4],[0,0,10],[2,0,10],[-2,0,10]];
 let peer, mic, myName = 'Player', isHost = false, voiceAvailable = false, poseSequence = 0;
 let activeRoomId = '', joinedRoom = false;
 const listener = new THREE.AudioListener(); camera.add(listener);
@@ -275,55 +1162,33 @@ function nameTag(text){
 function avatar(id){
   let a = others.get(id);
   if (a) return a;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(.13,16,12), mat(0xc99b7a));
-  for (const x of [-.045,.045]) {   // eyes show which way they look
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(.017,8,6), mat(0x111111));
-    eye.position.set(x,.02,-.125); head.add(eye);
-  }
-  const antennaMat = mat(0x262019), antBody = mat(0x28221c);
-  const thorax = new THREE.Mesh(new THREE.SphereGeometry(.105,12,10), antBody);
-  thorax.position.set(0,-.18,.1);
-  const abdomen = new THREE.Mesh(new THREE.SphereGeometry(.16,16,12), antBody);
-  abdomen.scale.set(.82,1,1.3); abdomen.position.set(0,-.23,.35);
-  const antennae = [-1,1].map(side => {
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(.012,.018,.16,8), antennaMat);
-    stem.position.set(side*.07,.13,-.02);
-    stem.rotation.z = side*-.35;
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(.025,8,6), mat(0x423326));
-    tip.position.set(side*.1,.2,-.02);
-    return [stem,tip];
-  }).flat();
-  const legs = [];
-  for (const side of [-1,1]) for (const z of [-.03,.12,.31]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(.018,.024,.25,8), antennaMat);
-    leg.position.set(side*.17,-.27,z);
-    leg.rotation.z = side*.68;
-    leg.rotation.x = z>.2 ? -.45 : .35;
-    legs.push(leg);
-  }
-  const gloves = [0,1].map(()=>{
-    const glove = new THREE.Mesh(new THREE.SphereGeometry(R,12,8), mat(0x0a0a0a));
-    glove.visible=false; return glove;
-  });
+  const color=0x253b55, group=makeHuman(color), {head,gloves,arms,fingers}=group.userData;
   const tag = nameTag('...');
-  tag.position.y = .3;
-  const group = new THREE.Group(); group.add(head,thorax,abdomen,...antennae,...legs,tag,...gloves);
+  tag.position.set(0,1.96,0);group.add(tag);
   group.visible = false; scene.add(group);
   a = {
-    id,group,head,gloves,tag,named:'',conn:null,call:null,sound:null,el:null,seen:0,lastSeq:-1,
-    targetPosition:V(),targetRotation:new THREE.Quaternion(),
-    targetHeadRotation:new THREE.Quaternion(),handTargets:[null,null],hasPose:false
+    id,group,head,gloves,arms,fingers,tag,named:'',conn:null,call:null,sound:null,el:null,seen:0,lastSeq:-1,
+    targetPosition:V(),targetRotation:new THREE.Quaternion(),targetHeadPosition:V(0,1.62,0),
+    targetHeadRotation:new THREE.Quaternion(),handTargets:[null,null],
+    handRotations:[new THREE.Quaternion(),new THREE.Quaternion()],handGestures:[[0,0],[0,0]],
+    hasPose:false,hidden:false,noise:0,heldProducts:[null,null]
   };
   others.set(id,a); return a;
 }
 function drop(id){
   const a = others.get(id); if (!a) return;
+  for(const item of gameState.products){
+    if(item.heldBy!==id)continue;
+    item.heldBy=null;item.heldHand=-1;
+    const mesh=productViews.get(item.id);
+    if(mesh){mesh.removeFromParent();scene.add(mesh);mesh.position.set(item.x,item.y,item.z);mesh.visible=true;}
+  }
+  syncProductViews();
   if (isHost) playerSlots.delete(id);
   others.delete(id); scene.remove(a.group);
   a.sound?.disconnect(); if (a.el) a.el.srcObject = null;
   a.call?.close(); a.conn?.close();
   a.tag.material.map?.dispose(); a.tag.material.dispose();
-  a.group.traverse(object => object.geometry?.dispose());
   if (peer) status(`A player left. ${others.size+1} in the room.`);
 }
 function onData(id, d){
@@ -342,13 +1207,28 @@ function onData(id, d){
       Number.isInteger(d.slot) && d.slot>0 && d.slot<MAX_PLAYERS) {
     rig.position.fromArray(SPAWNS[d.slot]);
     velocity.set(0,0,0); history=[];
+    applyGamePacket(d);
     if (Array.isArray(d.ids)) d.ids.filter(peerId=>typeof peerId==='string').forEach(connectTo);
+    return;
+  }
+  if(d.t==='game'){applyGamePacket(d);return;}
+  if(d.t==='caught'){
+    localHiding=false;rig.position.set(0,0,4);velocity.set(0,0,0);releaseHands();
+    playerHuman.visible=true;status('You escaped the creature. Stay with your friends.');
+    playTone(90,.8,.09,'sawtooth');return;
+  }
+  if(d.t==='action'&&isHost&&typeof d.id==='string'){
+    if(others.has(id))applyAction(d.id,id,typeof d.productId==='string'?d.productId:null);
     return;
   }
   const a = others.get(id); if (!a || d.t!=='pose') return;
   if (!Number.isSafeInteger(d.seq) || d.seq<=a.lastSeq ||
-      !validVector(d.hp,3) || !validVector(d.hq,4) || !Array.isArray(d.h) ||
+      !validVector(d.hp,3) || !validVector(d.bp,3) || !validVector(d.hq,4) || !Array.isArray(d.h) ||
       typeof d.name!=='string') return;
+  if(Number.isInteger(d.jacket)&&d.jacket>=0&&d.jacket<=0xffffff)
+    a.group.userData.fabric.color.setHex(d.jacket);
+  a.group.userData.capGroup.visible=d.accessory==='cap';
+  a.group.userData.beanieGroup.visible=d.accessory==='beanie';
   const displayName=d.name.slice(0,12);
   if (a.named!==displayName) {
     a.group.remove(a.tag);
@@ -357,11 +1237,42 @@ function onData(id, d){
   }
   a.seen = performance.now(); a.group.visible = true;
   a.lastSeq=d.seq;
-  a.targetPosition.fromArray(d.hp);
+  a.targetPosition.fromArray(d.bp);
   a.targetHeadRotation.fromArray(d.hq).normalize();
   const headEuler = new THREE.Euler().setFromQuaternion(a.targetHeadRotation,'YXZ');
   a.targetRotation.setFromAxisAngle(V(0,1,0),headEuler.y);
-  a.handTargets = [0,1].map(i => validVector(d.h[i],3) ? V().fromArray(d.h[i]) : null);
+  inverseBodyRotation.copy(a.targetRotation).invert();
+  a.targetHeadPosition.set(d.hp[0]-d.bp[0],d.hp[1]-d.bp[1],d.hp[2]-d.bp[2])
+    .applyQuaternion(inverseBodyRotation);
+  a.handTargets = [0,1].map(i => {
+    if(!validVector(d.h[i],7))return null;
+    return V(d.h[i][0]-d.bp[0],d.h[i][1]-d.bp[1],d.h[i][2]-d.bp[2])
+      .applyQuaternion(inverseBodyRotation);
+  });
+  a.handRotations=[0,1].map(i=>{
+    if(!validVector(d.h[i],7))return new THREE.Quaternion();
+    return inverseBodyRotation.clone().multiply(new THREE.Quaternion().fromArray(d.h[i],3)).normalize();
+  });
+  a.handGestures=Array.isArray(d.f)?d.f.slice(0,2).map(g=>Array.isArray(g)?g.slice(0,2):[0,0]):[[0,0],[0,0]];
+  a.hidden=!!d.hidden;
+  a.noise=Number.isFinite(d.noise)?THREE.MathUtils.clamp(d.noise,0,8):0;
+  a.heldProducts=Array.isArray(d.held)?d.held.slice(0,2):[null,null];
+  for(const item of gameState.products){
+    if(item.heldBy!==id)continue;
+    const handIndex=item.heldHand;
+    if(!a.heldProducts.includes(item.id)){
+      item.heldBy=null;item.heldHand=-1;
+      if(validVector(d.h?.[handIndex],7)){
+        item.x=d.h[handIndex][0];item.y=d.h[handIndex][1];item.z=d.h[handIndex][2];
+      }
+    }
+  }
+  for(let i=0;i<a.heldProducts.length;i++){
+    const item=gameState.products.find(product=>product.id===a.heldProducts[i]);
+    if(item&&(!item.heldBy||item.heldBy===id)){item.heldBy=id;item.heldHand=i;}
+  }
+  syncProductViews();
+  a.group.visible=!a.hidden;
   if (!a.hasPose) {
     a.group.position.copy(a.targetPosition);
     a.group.quaternion.copy(a.targetRotation);
@@ -369,6 +1280,7 @@ function onData(id, d){
   }
 }
 const remoteHandLocal=V(), remoteHeadRotation=new THREE.Quaternion();
+const inverseBodyRotation=new THREE.Quaternion();
 function updateAvatars(dt, now){
   const blend = 1-Math.exp(-dt*18);
   for (const a of others.values()) {
@@ -378,17 +1290,33 @@ function updateAvatars(dt, now){
     a.group.visible=true;
     a.group.position.lerp(a.targetPosition,blend);
     a.group.quaternion.slerp(a.targetRotation,blend);
+    animateLegs(a.group,a.group.position.distanceTo(a.targetPosition)/Math.max(dt,.001),now/1000);
+    a.head.position.lerp(a.targetHeadPosition,blend);
     remoteHeadRotation.copy(a.group.quaternion).invert().multiply(a.targetHeadRotation);
     a.head.quaternion.slerp(remoteHeadRotation,blend);
     a.group.updateMatrixWorld(true);
     a.handTargets.forEach((target,i)=>{
       const glove=a.gloves[i];
       if (!target) { glove.visible=false; return; }
-      const local=a.group.worldToLocal(remoteHandLocal.copy(target));
+      const local=remoteHandLocal.copy(target);
       if (!glove.visible) glove.position.copy(local);
       else glove.position.lerp(local,blend);
+      glove.quaternion.slerp(a.handRotations[i],blend);
       glove.visible=true;
+      const side=i===0?-1:1, shoulder=V(side*.23,1.33,0), delta=local.clone().sub(shoulder);
+      a.arms[i].visible=true;a.arms[i].position.copy(shoulder).add(local).multiplyScalar(.5);
+      a.arms[i].scale.y=Math.max(.1,delta.length());
+      a.arms[i].quaternion.setFromUnitVectors(V(0,1,0),delta.normalize());
+      const gesture=a.handGestures[i]||[0,0];
+      a.fingers[i].forEach((finger,index)=>{finger.rotation.x=(index===1?gesture[0]:gesture[1])*.9;});
+      const heldId=a.heldProducts[i],heldMesh=heldId&&productViews.get(heldId);
+      if(heldMesh&&heldMesh.parent!==glove){
+        heldMesh.removeFromParent();glove.add(heldMesh);
+        heldMesh.position.set(0,0,-.17);heldMesh.rotation.set(0,0,0);
+        heldMesh.visible=true;
+      }
     });
+    a.group.visible=!a.hidden;
   }
 }
 function wire(conn){
@@ -399,6 +1327,7 @@ function wire(conn){
   conn.on('data', d => onData(conn.peer, d));
   conn.on('close', () => {
     if (a.conn===conn) a.conn=null;
+    if(isHost)playerSlots.delete(conn.peer);
     if (!a.conn && !a.call) drop(conn.peer);
   });
   conn.on('error', e => {
@@ -425,7 +1354,7 @@ function hearCall(call){
     a.el = new Audio(); a.el.srcObject = stream; a.el.muted = true; a.el.play().catch(()=>{});
     a.sound = new THREE.PositionalAudio(listener);
     a.sound.setMediaStreamSource(stream);
-    a.sound.setRefDistance(1.5); a.sound.setRolloffFactor(1.6);
+    a.sound.setRefDistance(1.5); a.sound.setRolloffFactor(1.6);a.sound.setMaxDistance(18);
     a.head.add(a.sound);
   });
   call.on('close', () => {
@@ -440,7 +1369,7 @@ function hearCall(call){
 }
 function connectTo(id){
   if (!peer || !id || id===peer.id || others.get(id)?.conn) return;
-  const conn = peer.connect(id,{reliable:false});
+  const conn = peer.connect(id,{reliable:true});
   wire(conn);
   if (mic) hearCall(peer.call(id,mic));
 }
@@ -460,6 +1389,7 @@ async function start(code, host, retry=0){
   if (!window.Peer) { status('The multiplayer service did not load. Refresh and try again.'); return; }
   myName = $('name').value.trim() || 'Player';
   isHost = host;
+  if(host)resetShift();
   activeRoomId = PREFIX+code;
   joinedRoom = host;
   $('room-code').textContent = '';
@@ -509,7 +1439,11 @@ async function start(code, host, retry=0){
     const slot = isHost ? assignSlot(conn.peer) : -1;
     const ids = [...others.keys()].filter(id => id!==conn.peer && others.get(id).conn);
     wire(conn);
-    if (isHost) conn.on('open', () => conn.send({t:'welcome',slot,ids}));
+    if (isHost) conn.on('open', () => {
+      conn.send({...serializeGame(),t:'welcome',slot,ids});
+      for(const [id,other] of others) if(id!==conn.peer&&other.conn?.open)
+        other.conn.send({t:'peers',ids:[conn.peer]});
+    });
   });
   currentPeer.on('call', call => {
     if (peer!==currentPeer || (isHost && connected(call.peer)>=MAX_PLAYERS-1)) {
@@ -571,7 +1505,7 @@ $('vr').onclick = async () => {
       camera.position.set(0,1.6,0);
       rig.position.y=0;
       velocity.set(0,0,0);
-      playerAnt.visible = false;
+      playerHuman.visible = false;
       releaseHands();
       $('vr').disabled = false;
     }, {once:true});
@@ -584,21 +1518,39 @@ $('vr').onclick = async () => {
 
 // ---------- loop ----------
 const clock = new THREE.Clock(); let sinceSend = 0;
+const previousSendPosition=V(), currentSendPosition=V();
+let previousSendTime=0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 1/30);
   if (renderer.xr.isPresenting && dt>0) locomotion(dt);
   else updateHands();
-  syncPlayerAnt();
+  processTaskInput();
+  processProductInput();
+  updatePlayerHuman();
+  updateHostGame(dt,performance.now());
+  updateMonsterVisual(dt);
+  updatePrompt();
   const now = performance.now();
   updateAvatars(dt,now);
   renderer.render(scene, camera);
   sinceSend += dt;
   if (sinceSend<.05) return;
   sinceSend = 0;
+  rig.getWorldPosition(currentSendPosition);
+  const sendTime=performance.now(),sendDt=previousSendTime?Math.max(.001,(sendTime-previousSendTime)/1000):.05;
+  const noise=THREE.MathUtils.clamp(currentSendPosition.distanceTo(previousSendPosition)/sendDt,0,8);
+  previousSendPosition.copy(currentSendPosition);previousSendTime=sendTime;
   const msg = {t:'pose', seq:++poseSequence, name:myName,
+    jacket:parseInt($('jacket').value.slice(1),16),
+    accessory:$('accessory').value,
     hp:camera.getWorldPosition(V()).toArray(),
+    bp:rig.getWorldPosition(V()).toArray(),
     hq:camera.getWorldQuaternion(new THREE.Quaternion()).toArray(),
-    h:hands.map(h => h.glove.visible ? h.glove.position.toArray() : null)};
+    h:hands.map(h => h.glove.visible
+      ? [...h.glove.position.toArray(),...h.glove.quaternion.toArray()] : null),
+    f:hands.map(h=>[h.pad?.buttons?.[0]?.value||0,
+      Math.max(h.pad?.buttons?.[1]?.value||0,h.pad?.buttons?.[4]?.value||0,h.pad?.buttons?.[5]?.value||0)]),
+    held:localHeldProducts.slice(),hidden:localHiding,noise};
   for (const a of others.values()) {
     if (!a.conn?.open) continue;
     try { a.conn.send(msg); }
