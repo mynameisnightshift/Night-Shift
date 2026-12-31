@@ -233,7 +233,82 @@ const hands = [0,1].map(i => {
   return h;
 });
 const playerEuler = new THREE.Euler(), playerHeadWorld = V();
+function makeMonkeyFur(color){
+  const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;
+  const context=canvas.getContext('2d'),image=context.createImageData(64,64);
+  let seed=0x5a17;
+  for(let i=0;i<image.data.length;i+=4){
+    seed=(seed*1664525+1013904223)>>>0;
+    const shade=105+((seed>>>24)%76);
+    image.data[i]=shade;image.data[i+1]=shade;image.data[i+2]=shade;
+    image.data[i+3]=255;
+  }
+  context.putImageData(image,0,0);
+  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+  texture.magFilter=THREE.NearestFilter;texture.minFilter=THREE.NearestMipmapNearestFilter;
+  return new THREE.MeshStandardMaterial({color,map:texture,roughness:1,flatShading:true});
+}
+function makeMonkeyAvatar(color){
+  const group=new THREE.Group();
+  const fur=makeMonkeyFur(0xffffff),tanFur=makeMonkeyFur(0xd1b28a);
+  const face=new THREE.MeshStandardMaterial({color:0xc99465,roughness:.95,flatShading:true});
+  const dark=new THREE.MeshStandardMaterial({color:0x433128,roughness:.9,flatShading:true});
+  const black=new THREE.MeshBasicMaterial({color:0x17120f});
+  const head=new THREE.Group();head.position.y=1.62;group.add(head);
+  const skull=new THREE.Mesh(new THREE.SphereGeometry(.22,10,8),fur);skull.scale.set(1,.94,.82);head.add(skull);
+  for(const side of [-1,1]){
+    const ear=new THREE.Mesh(new THREE.SphereGeometry(.095,7,6),fur);
+    ear.scale.set(.7,1,.5);ear.position.set(side*.205,.01,0);head.add(ear);
+    const earInner=new THREE.Mesh(new THREE.SphereGeometry(.048,7,5),face);
+    earInner.scale.set(.7,1,.35);earInner.position.set(side*.229,.01,-.015);head.add(earInner);
+  }
+  const mask=new THREE.Mesh(new THREE.SphereGeometry(.17,9,7),face);
+  mask.scale.set(1,.85,.42);mask.position.set(0,-.025,-.145);head.add(mask);
+  const muzzle=new THREE.Mesh(new THREE.SphereGeometry(.105,8,6),tanFur);
+  muzzle.scale.set(1,.64,.42);muzzle.position.set(0,-.092,-.187);head.add(muzzle);
+  const nose=new THREE.Mesh(new THREE.SphereGeometry(.027,6,5),dark);
+  nose.scale.set(1,.65,.55);nose.position.set(0,-.035,-.228);head.add(nose);
+  const eyes=[];
+  for(const side of [-1,1]){
+    const socket=new THREE.Mesh(new THREE.SphereGeometry(.035,7,6),dark);
+    socket.position.set(side*.065,.055,-.188);head.add(socket);
+    const eye=new THREE.Mesh(new THREE.SphereGeometry(.019,7,6),black);
+    eye.position.set(side*.065,.055,-.216);head.add(eye);eyes.push(eye);
+    const glint=new THREE.Mesh(new THREE.SphereGeometry(.005,5,4),
+      new THREE.MeshBasicMaterial({color:0xffdfaa}));
+    glint.position.set(side*.065-.005,.061,-.232);head.add(glint);
+  }
+  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.24,.38,3,7),fur);
+  torso.scale.set(.82,1,.65);torso.position.y=.78;group.add(torso);
+  const belly=new THREE.Mesh(new THREE.SphereGeometry(.195,9,7),tanFur);
+  belly.scale.set(.91,1.45,.26);belly.position.set(0,.78,-.145);group.add(belly);
+  const arms=[-1,1].map(side=>{
+    const arm=new THREE.Mesh(new THREE.CylinderGeometry(.105,.145,1,8),fur);
+    group.add(arm);
+    const shoulder=new THREE.Mesh(new THREE.SphereGeometry(.15,8,6),fur);
+    shoulder.position.set(side*.225,1.22,0);group.add(shoulder);
+    return arm;
+  });
+  const gloves=[-1,1].map(()=>new THREE.Mesh(new THREE.SphereGeometry(.085,8,6),fur));
+  const fingers=gloves.map(glove=>{
+    const joints=[];
+    for(let f=0;f<4;f++){
+      const joint=new THREE.Group();joint.position.set((f-1.5)*.032,0,-.052);
+      const digit=new THREE.Mesh(new THREE.CapsuleGeometry(.011,.045,2,5),fur);
+      digit.rotation.x=Math.PI/2;digit.position.z=-.032;joint.add(digit);glove.add(joint);joints.push(joint);
+    }
+    const thumb=new THREE.Mesh(new THREE.CapsuleGeometry(.012,.04,2,5),fur);
+    thumb.position.set(.05,-.005,-.018);thumb.rotation.x=Math.PI/2;glove.add(thumb);
+    return joints;
+  });
+  gloves.forEach(glove=>group.add(glove));
+  const capGroup=new THREE.Group(),beanieGroup=new THREE.Group();
+  group.userData={head,arms,gloves,fabric:fur,eyes,fingers,legs:[],capGroup,beanieGroup,
+    headParts:head.children,isMonkey:true};
+  return group;
+}
 function makeHuman(color,{includeLegs=true}={}){
+  if(!includeLegs)return makeMonkeyAvatar(color);
   const group=new THREE.Group();
   const skin=new THREE.MeshStandardMaterial({color:0xc99878,roughness:.84});
   const fabric=new THREE.MeshStandardMaterial({color,roughness:.94});
@@ -304,7 +379,7 @@ function animateLegs(group,speed,time){
 }
 const playerHuman=makeHuman($('jacket').value,{includeLegs:false});
 rig.add(playerHuman);
-playerHuman.userData.fabric.color.set($('jacket').value);
+if(!playerHuman.userData.isMonkey)playerHuman.userData.fabric.color.set($('jacket').value);
 function updatePlayerHuman(){
   playerEuler.setFromQuaternion(camera.quaternion,'YXZ');
   playerHuman.rotation.y=playerEuler.y;
@@ -325,7 +400,9 @@ function updatePlayerHuman(){
     hand.visible=true; hand.position.copy(wrist);
   }
 }
-$('jacket').addEventListener('input',()=>playerHuman.userData.fabric.color.set($('jacket').value));
+$('jacket').addEventListener('input',()=>{
+  if(!playerHuman.userData.isMonkey)playerHuman.userData.fabric.color.set($('jacket').value);
+});
 $('accessory').addEventListener('change',()=>{
   playerHuman.userData.capGroup.visible=$('accessory').value==='cap';
   playerHuman.userData.beanieGroup.visible=$('accessory').value==='beanie';
@@ -1229,7 +1306,7 @@ function onData(id, d){
   if (!Number.isSafeInteger(d.seq) || d.seq<=a.lastSeq ||
       !validVector(d.hp,3) || !validVector(d.bp,3) || !validVector(d.hq,4) || !Array.isArray(d.h) ||
       typeof d.name!=='string') return;
-  if(Number.isInteger(d.jacket)&&d.jacket>=0&&d.jacket<=0xffffff)
+  if(!a.group.userData.isMonkey&&Number.isInteger(d.jacket)&&d.jacket>=0&&d.jacket<=0xffffff)
     a.group.userData.fabric.color.setHex(d.jacket);
   a.group.userData.capGroup.visible=d.accessory==='cap';
   a.group.userData.beanieGroup.visible=d.accessory==='beanie';
@@ -1307,7 +1384,7 @@ function updateAvatars(dt, now){
       else glove.position.lerp(local,blend);
       glove.quaternion.slerp(a.handRotations[i],blend);
       glove.visible=true;
-      const side=i===0?-1:1, shoulder=V(side*.23,1.33,0), delta=local.clone().sub(shoulder);
+      const side=i===0?-1:1, shoulder=V(side*.23,1.27,0), delta=local.clone().sub(shoulder);
       a.arms[i].visible=true;a.arms[i].position.copy(shoulder).add(local).multiplyScalar(.5);
       a.arms[i].scale.y=Math.max(.1,delta.length());
       a.arms[i].quaternion.setFromUnitVectors(V(0,1,0),delta.normalize());
