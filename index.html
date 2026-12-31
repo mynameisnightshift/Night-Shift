@@ -75,14 +75,38 @@ for (let i=0;i<4;i++){ const h=.4+i*.3; box(-6.5+i*.8,h/2,-6.2, .7,h,.7, WOOD); 
 // ---------- hands and movement ----------
 const R=.07, BODY=.18, MAXSPEED=6.5;
 const hands = [0,1].map(i => {
+  const controller = renderer.xr.getController(i); rig.add(controller);
   const grip = renderer.xr.getControllerGrip(i); rig.add(grip);
   const glove = new THREE.Mesh(new THREE.SphereGeometry(R,12,8), mat(0x0a0a0a));
   glove.visible = false; scene.add(glove);
-  const h = {grip, glove, pos:V(), ready:false, planted:false, side:'', pad:null};
-  grip.addEventListener('connected', e => { h.side=e.data.handedness; h.pad=e.data.gamepad; });
-  grip.addEventListener('disconnected', () => { h.pad=null; h.ready=false; });
+  const h = {controller, grip, glove, pos:V(), ready:false, planted:false, side:'', pad:null};
+  controller.addEventListener('connected', e => { h.side=e.data.handedness; h.pad=e.data.gamepad; });
+  controller.addEventListener('disconnected', () => { h.pad=null; h.ready=false; h.planted=false; });
   return h;
 });
+const playerAnt = new THREE.Group();
+const antMaterial = mat(0x28221c), legMaterial = mat(0x262019);
+const playerThorax = new THREE.Mesh(new THREE.SphereGeometry(.14,12,10), antMaterial);
+playerThorax.scale.set(.9,1,.85);
+playerThorax.position.set(0,.82,.02);
+const playerAbdomen = new THREE.Mesh(new THREE.SphereGeometry(.19,16,12), antMaterial);
+playerAbdomen.scale.set(.82,1,1.3);
+playerAbdomen.position.set(0,.76,.25);
+playerAnt.add(playerThorax,playerAbdomen);
+for (const side of [-1,1]) for (const z of [-.08,.08,.25]) {
+  const leg = new THREE.Mesh(new THREE.CylinderGeometry(.018,.024,.52,8), legMaterial);
+  leg.position.set(side*.2,.38,z);
+  leg.rotation.z = side*.68;
+  leg.rotation.x = z>.2 ? -.45 : .35;
+  playerAnt.add(leg);
+}
+playerAnt.visible = false;
+rig.add(playerAnt);
+function syncPlayerAnt(){
+  playerAnt.position.set(camera.position.x,0,camera.position.z+.12);
+  playerAnt.rotation.y = new THREE.Euler().setFromQuaternion(camera.quaternion,'YXZ').y;
+  playerAnt.visible = renderer.xr.isPresenting;
+}
 const velocity = V(); let history = [], grounded = false, canTurn = true;
 
 // Segment against boxes grown by the hand radius. Returns where the hand stops.
@@ -196,12 +220,33 @@ function avatar(id){
     const eye = new THREE.Mesh(new THREE.SphereGeometry(.017,8,6), mat(0x111111));
     eye.position.set(x,.02,-.125); head.add(eye);
   }
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(.38,.55,.2), mat(0x141f4d));
+  const antennaMat = mat(0x262019), antBody = mat(0x28221c);
+  const thorax = new THREE.Mesh(new THREE.SphereGeometry(.105,12,10), antBody);
+  thorax.position.set(0,-.18,.1);
+  const abdomen = new THREE.Mesh(new THREE.SphereGeometry(.16,16,12), antBody);
+  abdomen.scale.set(.82,1,1.3); abdomen.position.set(0,-.23,.35);
+  const antennae = [-1,1].map(side => {
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(.012,.018,.16,8), antennaMat);
+    stem.position.set(side*.07,.13,-.02);
+    stem.rotation.z = side*-.35;
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(.025,8,6), mat(0x423326));
+    tip.position.set(side*.1,.2,-.02);
+    return [stem,tip];
+  }).flat();
+  const legs = [];
+  for (const side of [-1,1]) for (const z of [-.03,.12,.31]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(.018,.024,.25,8), antennaMat);
+    leg.position.set(side*.17,-.27,z);
+    leg.rotation.z = side*.68;
+    leg.rotation.x = z>.2 ? -.45 : .35;
+    legs.push(leg);
+  }
   const gloves = [0,1].map(()=>new THREE.Mesh(new THREE.SphereGeometry(R,12,8), mat(0x0a0a0a)));
   const tag = nameTag('...');
-  const group = new THREE.Group(); group.add(head,torso,tag,...gloves);
+  tag.position.y = .3;
+  const group = new THREE.Group(); group.add(head,thorax,abdomen,...antennae,...legs,tag,...gloves);
   group.visible = false; scene.add(group);
-  a = {group,head,torso,gloves,tag,named:'',conn:null,call:null,sound:null,el:null,seen:0};
+  a = {group,head,gloves,tag,named:'',conn:null,call:null,sound:null,el:null,seen:0};
   others.set(id,a); return a;
 }
 function drop(id){
@@ -219,11 +264,11 @@ function onData(id, d){
     a.group.remove(a.tag); a.named=d.name; a.tag=nameTag(String(d.name).slice(0,12)); a.group.add(a.tag);
   }
   a.seen = performance.now(); a.group.visible = true;
-  a.head.position.fromArray(d.hp); a.head.quaternion.fromArray(d.hq);
-  a.torso.position.copy(a.head.position).y -= .45;
-  a.torso.rotation.y = new THREE.Euler().setFromQuaternion(a.head.quaternion,'YXZ').y;
-  a.tag.position.copy(a.head.position).y += .3;
-  d.h.forEach((p,i)=>{ a.gloves[i].visible=!!p; if (p) a.gloves[i].position.fromArray(p); });
+  a.group.position.fromArray(d.hp); a.group.quaternion.fromArray(d.hq);
+  d.h.forEach((p,i)=>{
+    a.gloves[i].visible=!!p;
+    if (p) a.gloves[i].position.copy(a.group.worldToLocal(V().fromArray(p)));
+  });
 }
 function wire(conn){
   const a = avatar(conn.peer); a.conn = conn;
@@ -305,6 +350,7 @@ const clock = new THREE.Clock(); let sinceSend = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 1/30);
   if (renderer.xr.isPresenting && dt>0) locomotion(dt);
+  syncPlayerAnt();
   renderer.render(scene, camera);
   const now = performance.now();
   for (const a of others.values()) if (now-a.seen>5000) a.group.visible=false;
