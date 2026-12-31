@@ -1155,11 +1155,11 @@ function sweep(from,to){
 
 // Head and torso collide independently; virtual floor support is handled by physics below.
 const bodyHitboxes=[new THREE.Box3(),new THREE.Box3()];
-const bodyHitboxSizes=[V(HEAD_RADIUS*2,HEAD_RADIUS*2,HEAD_RADIUS*2),V(.5,.76,.38)];
+const bodyHitboxSizes=[V(HEAD_RADIUS*2,HEAD_RADIUS*2,HEAD_RADIUS*2),V(.42,.5,.34)];
 function updateBodyHitboxes(){
   const head=camera.getWorldPosition(V());
   bodyHitboxes[0].setFromCenterAndSize(head,bodyHitboxSizes[0]);
-  bodyHitboxes[1].setFromCenterAndSize(head.clone().add(V(0,-.82,0)),bodyHitboxSizes[1]);
+  bodyHitboxes[1].setFromCenterAndSize(head.clone().add(V(0,-.76,0)),bodyHitboxSizes[1]);
 }
 function moveBody(delta){
   const steps = Math.max(1, Math.ceil(delta.length()/.08));
