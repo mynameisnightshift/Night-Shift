@@ -233,34 +233,34 @@ const hands = [0,1].map(i => {
   return h;
 });
 const playerEuler = new THREE.Euler(), playerHeadWorld = V();
-function makeHuman(color){
+function makeHuman(color,{includeLegs=true}={}){
   const group=new THREE.Group();
   const skin=new THREE.MeshStandardMaterial({color:0xc99878,roughness:.84});
   const fabric=new THREE.MeshStandardMaterial({color,roughness:.94});
   const pants=new THREE.MeshStandardMaterial({color:0x252b31,roughness:.96});
   const trim=new THREE.MeshStandardMaterial({color:0xc7c2b4,roughness:.8});
-  const head=new THREE.Mesh(new THREE.SphereGeometry(.13,14,12),skin); head.position.y=1.62; group.add(head);
-  const nose=new THREE.Mesh(new THREE.SphereGeometry(.035,8,6),skin); nose.position.set(0,1.59,-.12); group.add(nose);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.13,10,8),skin); head.position.y=1.62; group.add(head);
+  const nose=new THREE.Mesh(new THREE.SphereGeometry(.035,7,5),skin); nose.position.set(0,1.59,-.12); group.add(nose);
   const hair=new THREE.Mesh(new THREE.SphereGeometry(.14,12,8),
     new THREE.MeshStandardMaterial({color:0x29241f,roughness:.95}));
   hair.scale.set(1,.55,1);hair.position.set(0,1.72,.01);group.add(hair);
   const eyes=[];
   for(const side of [-1,1]){
-    const eye=new THREE.Mesh(new THREE.SphereGeometry(.012,8,6),
+    const eye=new THREE.Mesh(new THREE.SphereGeometry(.012,6,5),
       new THREE.MeshBasicMaterial({color:0x211c18}));
     eye.position.set(side*.045,1.64,-.116);group.add(eye);eyes.push(eye);
   }
-  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.24,.48,4,8),fabric); torso.position.y=1.13; group.add(torso);
-  for(const y of [.9,1.12,1.34]){
-    const quilt=new THREE.Mesh(new THREE.TorusGeometry(.205,.018,5,14),fabric);
+  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.24,.44,3,7),fabric); torso.position.y=.96; group.add(torso);
+  for(const y of [.76,.96,1.16]){
+    const quilt=new THREE.Mesh(new THREE.TorusGeometry(.205,.018,4,10),fabric);
     quilt.rotation.x=Math.PI/2;quilt.position.set(0,y,-.02);group.add(quilt);
   }
-  const hood=new THREE.Mesh(new THREE.SphereGeometry(.19,12,10),fabric);
-  hood.scale.set(1,1.15,.62); hood.position.set(0,1.53,.07); group.add(hood);
-  const zipper=new THREE.Mesh(new THREE.BoxGeometry(.018,.45,.018),trim); zipper.position.set(0,1.14,-.235); group.add(zipper);
+  const hood=new THREE.Mesh(new THREE.SphereGeometry(.15,10,8),fabric);
+  hood.scale.set(1,.8,.55); hood.position.set(0,1.35,.1); group.add(hood);
+  const zipper=new THREE.Mesh(new THREE.BoxGeometry(.018,.42,.018),trim); zipper.position.set(0,.97,-.235); group.add(zipper);
   const badge=new THREE.Mesh(new THREE.BoxGeometry(.14,.1,.025),
     new THREE.MeshStandardMaterial({color:0xd5c18d,roughness:.7}));
-  badge.position.set(.14,1.25,-.22);group.add(badge);
+  badge.position.set(.14,1.08,-.22);group.add(badge);
   const capGroup=new THREE.Group();
   const capTop=new THREE.Mesh(new THREE.CylinderGeometry(.13,.13,.07,12),fabric);
   capTop.position.y=1.77;capGroup.add(capTop);
@@ -273,7 +273,7 @@ function makeHuman(color){
   cuff.position.y=1.7;beanieGroup.add(cuff);
   group.add(capGroup,beanieGroup);capGroup.visible=beanieGroup.visible=false;
   const legs=[];
-  for(const side of [-1,1]){
+  if(includeLegs)for(const side of [-1,1]){
     const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.085,.62,3,7),pants);
     leg.position.set(side*.115,.49,0); group.add(leg);legs.push(leg);
     const boot=new THREE.Mesh(new THREE.BoxGeometry(.15,.12,.25),new THREE.MeshStandardMaterial({color:0x181b1d,roughness:.9}));
@@ -297,11 +297,12 @@ function makeHuman(color){
   return group;
 }
 function animateLegs(group,speed,time){
+  if(group.userData.legs.length!==2)return;
   const swing=Math.min(.42,speed*.22)*Math.sin(time*8);
   group.userData.legs[0].rotation.x=swing;
   group.userData.legs[1].rotation.x=-swing;
 }
-const playerHuman=makeHuman($('jacket').value);
+const playerHuman=makeHuman($('jacket').value,{includeLegs:false});
 rig.add(playerHuman);
 playerHuman.userData.fabric.color.set($('jacket').value);
 function updatePlayerHuman(){
@@ -313,13 +314,11 @@ function updatePlayerHuman(){
   rig.worldToLocal(playerHeadWorld);
   playerHuman.userData.head.position.copy(playerHeadWorld);
   playerHuman.updateMatrixWorld(true);
-  const speed=Math.hypot(velocity.x,velocity.z)+(history.length?history[history.length-1].length():0);
-  animateLegs(playerHuman,speed,performance.now()/1000);
   for(let i=0;i<hands.length;i++){
     const h=hands[i], arm=playerHuman.userData.arms[i], hand=playerHuman.userData.gloves[i];
     if(!renderer.xr.isPresenting || !h.pad){arm.visible=false;hand.visible=false;continue;}
     const wrist=playerHuman.worldToLocal(h.glove.position.clone());
-    const shoulder=V(i===0?-.23:.23,1.33,0);
+    const shoulder=V(i===0?-.23:.23,1.27,0);
     const vector=wrist.clone().sub(shoulder), length=vector.length();
     arm.visible=true; arm.position.copy(shoulder).add(wrist).multiplyScalar(.5);
     arm.scale.y=Math.max(.1,length); arm.quaternion.setFromUnitVectors(V(0,1,0),vector.normalize());
@@ -737,7 +736,7 @@ function updatePrompt(){
     .reduce((best,p)=>{const d=closestInteraction(p);return d&&(!best||d.pos.distanceTo(p)<best.pos.distanceTo(p))?d:best;},null)
     :closestInteraction(camera.getWorldPosition(V()),2.2);
   $('prompt').textContent=probe?`Reach toward ${probe.label}; grip to pick up items, trigger to interact.`
-    :'Grip: pick up/drop · Trigger: interact · H: hide/reveal after-hours';
+    :'Grip: pick up/drop · Trigger: interact · Thumb buttons/sticks: fingers · H: hide after-hours';
 }
 function processTaskInput(){
   for(const h of hands){
@@ -1057,6 +1056,12 @@ function releaseHands(){ hands.forEach(h => h.ready=h.planted=false); history=[]
 
 const shoulder = V(), wrist = V(), armDirection = V(), up = V(0,1,0);
 const handHeadPosition = V(), handHeadRotation = new THREE.Quaternion();
+function thumbInput(pad){
+  const buttons=pad.buttons||[],axes=pad.axes||[];
+  const stick=Math.hypot(...axes);
+  return Math.max(buttons[1]?.value||0,buttons[3]?.value||0,
+    buttons[4]?.value||0,buttons[5]?.value||0,THREE.MathUtils.clamp(stick,0,1));
+}
 function updateHands(){
   const headPosition = camera.getWorldPosition(handHeadPosition);
   const headRotation = camera.getWorldQuaternion(handHeadRotation);
@@ -1068,8 +1073,7 @@ function updateHands(){
     if (!h.planted) h.grip.getWorldPosition(h.glove.position);
     h.grip.getWorldQuaternion(h.glove.quaternion);
     const triggerValue=h.pad.buttons?.[0]?.value||0;
-    const thumbValue=Math.max(h.pad.buttons?.[1]?.value||0,h.pad.buttons?.[4]?.value||0,
-      h.pad.buttons?.[5]?.value||0);
+    const thumbValue=thumbInput(h.pad);
     h.fingers.forEach((finger,index)=>{
       const curl=index===1?triggerValue:Math.max(triggerValue*.18,thumbValue*.7);
       finger.rotation.x=curl*1.15;
@@ -1162,9 +1166,9 @@ function nameTag(text){
 function avatar(id){
   let a = others.get(id);
   if (a) return a;
-  const color=0x253b55, group=makeHuman(color), {head,gloves,arms,fingers}=group.userData;
+  const color=0x253b55, group=makeHuman(color,{includeLegs:false}), {head,gloves,arms,fingers}=group.userData;
   const tag = nameTag('...');
-  tag.position.set(0,1.96,0);group.add(tag);
+  tag.position.set(0,2.08,0);group.add(tag);
   group.visible = false; scene.add(group);
   a = {
     id,group,head,gloves,arms,fingers,tag,named:'',conn:null,call:null,sound:null,el:null,seen:0,lastSeq:-1,
@@ -1548,8 +1552,7 @@ renderer.setAnimationLoop(() => {
     hq:camera.getWorldQuaternion(new THREE.Quaternion()).toArray(),
     h:hands.map(h => h.glove.visible
       ? [...h.glove.position.toArray(),...h.glove.quaternion.toArray()] : null),
-    f:hands.map(h=>[h.pad?.buttons?.[0]?.value||0,
-      Math.max(h.pad?.buttons?.[1]?.value||0,h.pad?.buttons?.[4]?.value||0,h.pad?.buttons?.[5]?.value||0)]),
+    f:hands.map(h=>[h.pad?.buttons?.[0]?.value||0,h.pad?thumbInput(h.pad):0]),
     held:localHeldProducts.slice(),hidden:localHiding,noise};
   for (const a of others.values()) {
     if (!a.conn?.open) continue;
