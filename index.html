@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Night Shift</title>
+<style>
+body{margin:0;overflow:hidden;background:#05070d;color:#fff;font:18px sans-serif}
+#menu{position:fixed;left:12px;right:12px;top:12px;max-width:360px;background:#111a2ecc;padding:14px;border-radius:10px}
+input,button{font:inherit;padding:10px;margin:4px 0;width:100%;box-sizing:border-box}
+</style>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="menu">
+  <b>NIGHT SHIFT</b>
+  <input id="name" maxlength="12" placeholder="Your name">
+  <button id="create">Create private room</button>
+  <input id="code" maxlength="5" placeholder="Room code" autocapitalize="characters">
+  <button id="join">Join room</button>
+  <button id="vr" hidden>Enter VR</button>
+  <div id="status"></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+const $ = id => document.getElementById(id);
+const status = t => $('status').textContent = t;
+const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
+
+// ---------- scene ----------
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setFramebufferScaleFactor(/Quest 2/.test(navigator.userAgent) ? 0.9 : 1.1);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070d);
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x555044, 2.2));
+const rig = new THREE.Group();
+rig.position.set(0, 0, 4);
+scene.add(rig);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 60);
+camera.position.y = 1.6;
+rig.add(camera);
+addEventListener('resize', () => {
+  if (renderer.xr.isPresenting) return;
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- store ----------
+const solids = [], mats = {};
+const mat = c => mats[c] ??= new THREE.MeshLambertMaterial({color:c});
+function box(x,y,z,w,h,d,color){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(color));
+  m.position.set(x,y,z); scene.add(m);
+  solids.push(new THREE.Box3().setFromCenterAndSize(V(x,y,z), V(w,h,d)));
+}
+box(0,-0.15,4, 30,0.2,30, 0x202022);              // parking lot
+box(0,-0.05,0, 16,0.1,14, 0x9e998c);              // store floor
+const WALL=0xd1ccbd, SHELF=0x737880, WOOD=0x734729, FRIDGE=0xb3d9e6;
+box(-8,1.5,0, .2,3,14, WALL); box(8,1.5,0, .2,3,14, WALL); box(0,1.5,-7, 16,3,.2, WALL);
+box(-4.5,1.5,7, 7,3,.2, WALL); box(4.5,1.5,7, 7,3,.2, WALL);   // front door gap
+box(-3,1.5,-4, 10,3,.2, WALL); box(6,1.5,-4, 4,3,.2, WALL);    // storage door gap
+for (const x of [-3.5,-1,1.5]) {
+  box(x,.7,-.5, .7,1.4,4, SHELF);
+  for (let i=0;i<8;i++) box(x,1.55,-2.2+i*.48, .3,.3,.3, new THREE.Color().setHSL(i/8,.6,.55).getHex());
+}
+for (let i=0;i<5;i++) box(-7.4,1.1,-3+i*1.3, .9,2.2,1.2, FRIDGE);
+box(5,.5,2.5, .9,1,4, WOOD);
+box(5,1.15,1.5, .45,.3,.45, 0x1a1a1f); box(5,1.15,3.5, .45,.3,.45, 0x1a1a1f);
+for (let i=0;i<4;i++){ const h=.4+i*.3; box(-6.5+i*.8,h/2,-6.2, .7,h,.7, WOOD); }
+
+// ---------- hands and movement ----------
+const R=.07, BODY=.18, MAXSPEED=6.5;
+const hands = [0,1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i); rig.add(grip);
+  const glove = new THREE.Mesh(new THREE.SphereGeometry(R,12,8), mat(0x0a0a0a));
+  glove.visible = false; scene.add(glove);
+  const h = {grip, glove, pos:V(), ready:false, planted:false, side:'', pad:null};
+  grip.addEventListener('connected', e => { h.side=e.data.handedness; h.pad=e.data.gamepad; });
+  grip.addEventListener('disconnected', () => { h.pad=null; h.ready=false; });
+  return h;
+});
+const velocity = V(); let history = [], grounded = false, canTurn = true;
+
+// Segment against boxes grown by the hand radius. Returns where the hand stops.
+const ray = new THREE.Ray(), grown = new THREE.Box3(), hit = V();
+function sweep(from,to){
+  const dir = to.clone().sub(from), len = dir.length();
+  if (len < 1e-6) return {pos:to.clone(), hit:false};
+  ray.set(from, dir.divideScalar(len));
+  let best = Infinity;
+  for (const s of solids) {
+    grown.copy(s).expandByScalar(R);
+    if (grown.containsPoint(from)) continue;
+    if (ray.intersectBox(grown, hit)) best = Math.min(best, hit.distanceTo(from));
+  }
+  if (best > len) return {pos:to.clone(), hit:false};
+  return {pos:from.clone().addScaledVector(dir, Math.max(0,best-.002)), hit:true};
+}
+
+// Move the body one axis at a time and stop at walls, floor and shelves.
+const body = new THREE.Box3();
+function moveBody(delta){
+  const head = camera.position.clone().applyQuaternion(rig.quaternion);
+  const height = THREE.MathUtils.clamp(camera.position.y+.1, .4, 2.2);
+  const steps = Math.max(1, Math.ceil(delta.length()/.08));
+  const step = delta.clone().divideScalar(steps);
+  grounded = false;
+  for (let n=0;n<steps;n++) for (const a of ['x','y','z']) {
+    if (!step[a]) continue;
+    rig.position[a] += step[a];
+    const cx=rig.position.x+head.x, cz=rig.position.z+head.z, y=rig.position.y;
+    body.min.set(cx-BODY, y+.001, cz-BODY); body.max.set(cx+BODY, y+height, cz+BODY);
+    for (const s of solids) {
+      const overlap = body.min.x<s.max.x && body.max.x>s.min.x && body.min.y<s.max.y &&
+                      body.max.y>s.min.y && body.min.z<s.max.z && body.max.z>s.min.z;
+      if (!overlap) continue;
+      const push = step[a]>0 ? s.min[a]-body.max[a] : s.max[a]-body.min[a];
+      if (Math.abs(push) > Math.abs(step[a])+.01) continue;   // was already inside
+      rig.position[a] += push; body.min[a]+=push; body.max[a]+=push;
+      if (a==='y' && step.y<0) grounded = true;
+      velocity[a] = 0;
+    }
+  }
+}
+function releaseHands(){ hands.forEach(h => h.ready=h.planted=false); history=[]; }
+
+function locomotion(dt){
+  rig.updateMatrixWorld(true);
+  const push = V(); let count = 0;
+  for (const h of hands) {
+    if (!h.grip.visible || !h.pad) { h.ready=h.planted=false; continue; }
+    const target = h.grip.getWorldPosition(V());
+    if (!h.ready || h.pos.distanceTo(target) > 1) { h.pos.copy(target); h.ready=true; h.planted=false; continue; }
+    const r = sweep(h.pos, target);
+    if (r.hit && !h.planted) h.pad.hapticActuators?.[0]?.pulse(.3,40);
+    h.pos.copy(r.pos); h.planted = r.hit;
+    if (r.hit) { push.add(r.pos.sub(target)); count++; }
+  }
+  if (count) {
+    const d = push.divideScalar(count).clampLength(0, MAXSPEED*dt);
+    const before = rig.position.clone();
+    velocity.set(0,0,0);
+    moveBody(d);
+    history.push(rig.position.clone().sub(before).divideScalar(dt));
+    if (history.length>6) history.shift();
+  } else {
+    if (history.length) {
+      const sum = history.reduce((a,v)=>a.add(v), V());
+      velocity.copy(sum.multiplyScalar(1.1/history.length)).clampLength(0,MAXSPEED);
+      history = [];
+    }
+    velocity.y -= 9.8*dt;
+    moveBody(velocity.clone().multiplyScalar(dt));
+    if (grounded) { const k=Math.max(0,1-10*dt); velocity.x*=k; velocity.z*=k; }
+  }
+  for (const h of hands) {
+    h.glove.visible = h.grip.visible;
+    if (h.planted) h.glove.position.copy(h.pos); else h.grip.getWorldPosition(h.glove.position);
+  }
+  if (rig.position.y < -5) { rig.position.set(0,0,4); velocity.set(0,0,0); releaseHands(); }
+
+  const right = hands.find(h => h.side==='right');
+  const x = right?.pad?.axes[2] ?? 0;
+  if (Math.abs(x)<.3) canTurn = true;
+  else if (canTurn && Math.abs(x)>.7) {
+    canTurn = false;
+    const angle = -Math.sign(x)*Math.PI/6, pivot = camera.getWorldPosition(V());
+    pivot.y = rig.position.y;
+    rig.position.sub(pivot).applyAxisAngle(V(0,1,0), angle).add(pivot);
+    rig.rotateY(angle); releaseHands();
+  }
+}
+
+// ---------- multiplayer: every player connects to every other ----------
+const PREFIX = 'nightshift-b2-';
+let peer, mic, myName = 'Player', isHost = false;
+const listener = new THREE.AudioListener(); camera.add(listener);
+const others = new Map();     // peer id -> avatar
+
+function nameTag(text){
+  const c = document.createElement('canvas'); c.width=256; c.height=64;
+  const g = c.getContext('2d'); g.font='bold 36px sans-serif'; g.textAlign='center';
+  g.fillStyle='#fff'; g.fillText(text,128,44);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));
+  s.scale.set(.6,.15,1); return s;
+}
+function avatar(id){
+  let a = others.get(id);
+  if (a) return a;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.13,16,12), mat(0xc99b7a));
+  for (const x of [-.045,.045]) {   // eyes show which way they look
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(.017,8,6), mat(0x111111));
+    eye.position.set(x,.02,-.125); head.add(eye);
+  }
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(.38,.55,.2), mat(0x141f4d));
+  const gloves = [0,1].map(()=>new THREE.Mesh(new THREE.SphereGeometry(R,12,8), mat(0x0a0a0a)));
+  const tag = nameTag('...');
+  const group = new THREE.Group(); group.add(head,torso,tag,...gloves);
+  group.visible = false; scene.add(group);
+  a = {group,head,torso,gloves,tag,named:'',conn:null,call:null,sound:null,el:null,seen:0};
+  others.set(id,a); return a;
+}
+function drop(id){
+  const a = others.get(id); if (!a) return;
+  others.delete(id); scene.remove(a.group);
+  a.sound?.disconnect(); if (a.el) a.el.srcObject = null;
+  a.call?.close(); a.conn?.close();
+  status(`A player left. ${others.size+1} in the room.`);
+}
+function onData(id, d){
+  if (d.t==='full') { peer.destroy(); [...others.keys()].forEach(drop); status('Room is full (4 players).'); return; }
+  if (d.t==='peers') { d.ids.forEach(connectTo); return; }
+  const a = others.get(id); if (!a || d.t!=='pose') return;
+  if (a.named!==d.name) {
+    a.group.remove(a.tag); a.named=d.name; a.tag=nameTag(String(d.name).slice(0,12)); a.group.add(a.tag);
+  }
+  a.seen = performance.now(); a.group.visible = true;
+  a.head.position.fromArray(d.hp); a.head.quaternion.fromArray(d.hq);
+  a.torso.position.copy(a.head.position).y -= .45;
+  a.torso.rotation.y = new THREE.Euler().setFromQuaternion(a.head.quaternion,'YXZ').y;
+  a.tag.position.copy(a.head.position).y += .3;
+  d.h.forEach((p,i)=>{ a.gloves[i].visible=!!p; if (p) a.gloves[i].position.fromArray(p); });
+}
+function wire(conn){
+  const a = avatar(conn.peer); a.conn = conn;
+  conn.on('data', d => onData(conn.peer, d));
+  conn.on('close', () => drop(conn.peer));
+  conn.on('open', () => status(`Connected. ${others.size+1} in the room.`));
+}
+function hearCall(call){
+  const a = avatar(call.peer); a.call = call;
+  call.on('stream', stream => {
+    if (a.sound) return;
+    // Browsers only feed remote audio into 3D sound if an element also holds it.
+    a.el = new Audio(); a.el.srcObject = stream; a.el.muted = true; a.el.play().catch(()=>{});
+    a.sound = new THREE.PositionalAudio(listener);
+    a.sound.setMediaStreamSource(stream);
+    a.sound.setRefDistance(1.5); a.sound.setRolloffFactor(1.6);
+    a.head.add(a.sound);
+  });
+}
+function connectTo(id){
+  wire(peer.connect(id)); hearCall(peer.call(id, mic));
+}
+
+const connected = except => [...others].filter(([id,a]) => id!==except && a.conn).length;
+
+async function start(code, host){
+  myName = $('name').value.trim() || 'Player';
+  isHost = host;
+  $('create').disabled = $('join').disabled = true;
+  status('Connecting...');
+  listener.context.resume();
+  try { mic = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}); }
+  catch { mic = listener.context.createMediaStreamDestination().stream; }  // silent: no mic permission
+  peer = host ? new Peer(PREFIX+code) : new Peer();
+  peer.on('open', () => {
+    if (!host) connectTo(PREFIX+code);
+    $('vr').hidden = !vrOK;
+    status(host ? `Room code: ${code}. Share it with friends.` : `Joining ${code}...`);
+  });
+  peer.on('connection', conn => {
+    if (isHost && connected(conn.peer)>=3) {
+      conn.on('open', () => { conn.send({t:'full'}); setTimeout(()=>conn.close(),500); });
+      return;
+    }
+    const ids = [...others.keys()].filter(id => id!==conn.peer && others.get(id).conn);
+    wire(conn);
+    if (isHost) conn.on('open', () => conn.send({t:'peers', ids}));
+  });
+  peer.on('call', call => {
+    if (isHost && connected(call.peer)>=3) return;
+    call.answer(mic); hearCall(call);
+  });
+  peer.on('error', e => {
+    status(e.type==='peer-unavailable' ? 'No room with that code. Reload and try again.'
+                                       : `Connection problem (${e.type}). Reload and try again.`);
+  });
+}
+$('create').onclick = () => {
+  const letters='ABCDEFGHJKLMNPQRSTUVWXYZ';
+  start(Array.from({length:5},()=>letters[Math.random()*letters.length|0]).join(''), true);
+};
+$('join').onclick = () => {
+  const code = $('code').value.trim().toUpperCase();
+  if (code.length!==5) return status('Enter the 5 letter code.');
+  start(code, false);
+};
+
+let vrOK = false;
+navigator.xr?.isSessionSupported('immersive-vr').then(ok => { vrOK = ok; if (ok && peer?.open) $('vr').hidden=false; });
+$('vr').onclick = async () => {
+  const session = await navigator.xr.requestSession('immersive-vr', {optionalFeatures:['local-floor']});
+  await renderer.xr.setSession(session);
+  renderer.xr.setFoveation(1);
+  listener.context.resume(); releaseHands();
+};
+
+// ---------- loop ----------
+const clock = new THREE.Clock(); let sinceSend = 0;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 1/30);
+  if (renderer.xr.isPresenting && dt>0) locomotion(dt);
+  renderer.render(scene, camera);
+  const now = performance.now();
+  for (const a of others.values()) if (now-a.seen>5000) a.group.visible=false;
+  sinceSend += dt;
+  if (sinceSend<.05) return;
+  sinceSend = 0;
+  const msg = {t:'pose', name:myName,
+    hp:camera.getWorldPosition(V()).toArray(),
+    hq:camera.getWorldQuaternion(new THREE.Quaternion()).toArray(),
+    h:hands.map(h => h.glove.visible ? h.glove.position.toArray() : null)};
+  for (const a of others.values()) if (a.conn?.open) a.conn.send(msg);
+});
+</script>
+</body>
+</html>
