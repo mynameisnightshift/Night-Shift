@@ -327,10 +327,10 @@ function makeMonkeyAvatar(color){
       new THREE.MeshBasicMaterial({color:0xffdfaa}));
     glint.position.set(side*.065-.005,.061,-.232);head.add(glint);
   }
-  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.24,.38,3,7),fur);
-  torso.scale.set(.82,1,.65);torso.position.y=.78;group.add(torso);
+  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.24,.28,3,7),fur);
+  torso.scale.set(.82,.8,.65);torso.position.y=.86;group.add(torso);
   const belly=new THREE.Mesh(new THREE.SphereGeometry(.195,9,7),tanFur);
-  belly.scale.set(.91,1.45,.26);belly.position.set(0,.78,-.145);group.add(belly);
+  belly.scale.set(.91,1,.26);belly.position.set(0,.84,-.145);group.add(belly);
   const arms=[-1,1].map(side=>{
     const arm=new THREE.Mesh(new THREE.CylinderGeometry(.105,.145,1,8),fur);
     group.add(arm);
@@ -442,7 +442,7 @@ function updatePlayerHuman(){
     const h=hands[i], arm=playerHuman.userData.arms[i], hand=playerHuman.userData.gloves[i];
     if(!renderer.xr.isPresenting || !h.pad){arm.visible=false;hand.visible=false;continue;}
     const wrist=playerHuman.worldToLocal(h.glove.position.clone());
-    const shoulder=V(i===0?-.23:.23,1.27,0);
+    const shoulder=V(i===0?-.16:.16,1.27,0);
     const vector=wrist.clone().sub(shoulder), length=vector.length();
     arm.visible=true; arm.position.copy(shoulder).add(wrist).multiplyScalar(.5);
     arm.scale.y=Math.max(.1,length); arm.quaternion.setFromUnitVectors(V(0,1,0),vector.normalize());
@@ -1428,7 +1428,7 @@ function updateAvatars(dt, now){
       else glove.position.lerp(local,blend);
       glove.quaternion.slerp(a.handRotations[i],blend);
       glove.visible=true;
-      const side=i===0?-1:1, shoulder=V(side*.23,1.27,0), delta=local.clone().sub(shoulder);
+      const side=i===0?-1:1, shoulder=V(side*.16,1.27,0), delta=local.clone().sub(shoulder);
       a.arms[i].visible=true;a.arms[i].position.copy(shoulder).add(local).multiplyScalar(.5);
       a.arms[i].scale.y=Math.max(.1,delta.length());
       a.arms[i].quaternion.setFromUnitVectors(V(0,1,0),delta.normalize());
