@@ -42,7 +42,7 @@ const renderer = new THREE.WebGLRenderer({antialias:true,powerPreference:'high-p
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
-renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setReferenceSpaceType('local');
 renderer.xr.setFramebufferScaleFactor(0.9);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -56,9 +56,12 @@ const storeLights=[storeLight];
 const rig = new THREE.Group();
 rig.position.set(0, 0, 4);
 scene.add(rig);
+const VIRTUAL_FLOOR_HEIGHT=0, VIRTUAL_EYE_HEIGHT=1.6;
+const trackingRoot=new THREE.Group();
+rig.add(trackingRoot);
 const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 60);
 camera.position.y = 1.6;
-rig.add(camera);
+trackingRoot.add(camera);
 addEventListener('resize', () => {
   if (renderer.xr.isPresenting) return;
   camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
@@ -242,10 +245,10 @@ for(const [x,z] of [[-29,19],[-25,20],[28,18],[32,22],[-31,34],[31,34]]){
 }
 
 // ---------- hands and movement ----------
-const R=.07, BODY=.18, MAXSPEED=6.5;
+const R=.07, MAXSPEED=6.5, HEAD_RADIUS=.17;
 const hands = [0,1].map(i => {
-  const controller = renderer.xr.getController(i); rig.add(controller);
-  const grip = renderer.xr.getControllerGrip(i); rig.add(grip);
+  const controller = renderer.xr.getController(i); trackingRoot.add(controller);
+  const grip = renderer.xr.getControllerGrip(i); trackingRoot.add(grip);
   const glove = new THREE.Mesh(new THREE.SphereGeometry(R,12,8), mat(0x0a0a0a));
   const arm = new THREE.Mesh(new THREE.CylinderGeometry(.055,.085,1,8), mat(0x141f4d));
   const fingers=[];
@@ -1129,7 +1132,7 @@ addEventListener('keydown',e=>{
   if(e.key.toLowerCase()==='h'&&(gameState.phase==='afterhours'||gameState.phase==='hunt'))
     toggleHide('hide-stock');
 });
-const velocity = V(); let history = [], grounded = false, canTurn = true;
+const velocity = V(); let history = [], grounded = false;
 
 // Segment against boxes grown by the hand radius. Returns where the hand stops.
 const ray = new THREE.Ray(), grown = new THREE.Box3(), hit = V();
@@ -1150,30 +1153,37 @@ function sweep(from,to){
   return {pos:from.clone().addScaledVector(dir, Math.max(0,best-.002)), hit:true};
 }
 
-// Move the body one axis at a time and stop at walls, floor and shelves.
-const body = new THREE.Box3();
+// Head and torso collide independently; virtual floor support is handled by physics below.
+const bodyHitboxes=[new THREE.Box3(),new THREE.Box3()];
+const bodyHitboxSizes=[V(HEAD_RADIUS*2,HEAD_RADIUS*2,HEAD_RADIUS*2),V(.5,.76,.38)];
+function updateBodyHitboxes(){
+  const head=camera.getWorldPosition(V());
+  bodyHitboxes[0].setFromCenterAndSize(head,bodyHitboxSizes[0]);
+  bodyHitboxes[1].setFromCenterAndSize(head.clone().add(V(0,-.82,0)),bodyHitboxSizes[1]);
+}
 function moveBody(delta){
-  rig.updateMatrixWorld(true);
-  const head = V();
   const steps = Math.max(1, Math.ceil(delta.length()/.08));
   const step = delta.clone().divideScalar(steps);
   grounded = false;
   for (let n=0;n<steps;n++) for (const a of ['x','y','z']) {
     if (!step[a]) continue;
     rig.position[a] += step[a];
+    if(a==='y'&&rig.position.y<VIRTUAL_FLOOR_HEIGHT){
+      rig.position.y=VIRTUAL_FLOOR_HEIGHT;velocity.y=0;grounded=true;
+    }
     rig.updateMatrixWorld(true);
-    camera.getWorldPosition(head);
-    body.min.set(head.x-BODY, rig.position.y+.001, head.z-BODY);
-    body.max.set(head.x+BODY, Math.max(rig.position.y+.4,head.y+.1), head.z+BODY);
-    for (const s of solids) {
-      const overlap = body.min.x<s.max.x && body.max.x>s.min.x && body.min.y<s.max.y &&
-                      body.max.y>s.min.y && body.min.z<s.max.z && body.max.z>s.min.z;
-      if (!overlap) continue;
-      const push = step[a]>0 ? s.min[a]-body.max[a] : s.max[a]-body.min[a];
-      if (Math.abs(push) > Math.abs(step[a])+.01) continue;   // was already inside
-      rig.position[a] += push; body.min[a]+=push; body.max[a]+=push;
-      if (a==='y' && step.y<0) grounded = true;
-      velocity[a] = 0;
+    updateBodyHitboxes();
+    for(const hitbox of bodyHitboxes)for(const solid of solids){
+      const overlap=hitbox.min.x<solid.max.x&&hitbox.max.x>solid.min.x&&
+        hitbox.min.y<solid.max.y&&hitbox.max.y>solid.min.y&&
+        hitbox.min.z<solid.max.z&&hitbox.max.z>solid.min.z;
+      if(!overlap)continue;
+      const push=step[a]>0?solid.min[a]-hitbox.max[a]:solid.max[a]-hitbox.min[a];
+      if(Math.abs(push)>Math.abs(step[a])+.01)continue;
+      rig.position[a]+=push;
+      if(a==='y'&&step.y<0)grounded=true;
+      velocity[a]=0;
+      rig.updateMatrixWorld(true);updateBodyHitboxes();
     }
   }
 }
@@ -1248,20 +1258,6 @@ function locomotion(dt){
     if (grounded) { const k=Math.max(0,1-10*dt); velocity.x*=k; velocity.z*=k; }
   }
   updateHands();
-  if (rig.position.y < -5) { rig.position.set(0,0,4); velocity.set(0,0,0); releaseHands(); }
-
-  const right = hands.find(h => h.side==='right');
-  const axes = right?.pad?.axes;
-  const stickX=axes?.[0]??0;
-  const x=axes?(Math.abs(stickX)>.15||axes.length<4?stickX:(axes[2]??0)):0;
-  if (Math.abs(x)<.3) canTurn = true;
-  else if (canTurn && Math.abs(x)>.7) {
-    canTurn = false;
-    const angle = -Math.sign(x)*Math.PI/6, pivot = camera.getWorldPosition(V());
-    pivot.y = rig.position.y;
-    rig.position.sub(pivot).applyAxisAngle(V(0,1,0), angle).add(pivot);
-    rig.rotateY(angle); releaseHands();
-  }
 }
 
 // ---------- multiplayer: every player connects to every other ----------
@@ -1620,26 +1616,27 @@ navigator.xr?.isSessionSupported('immersive-vr').then(ok => {
 $('vr').onclick = async () => {
   $('vr').disabled = true;
   try {
-    renderer.xr.setReferenceSpaceType('local-floor');
-    const session = await navigator.xr.requestSession('immersive-vr', {
-      requiredFeatures:['local-floor']
-    });
-    rig.position.y=0;
+    renderer.xr.setReferenceSpaceType('local');
+    const session = await navigator.xr.requestSession('immersive-vr');
+    rig.position.y=VIRTUAL_FLOOR_HEIGHT;
+    trackingRoot.position.y=VIRTUAL_EYE_HEIGHT;
     camera.position.set(0,0,0);
     await renderer.xr.setSession(session);
     renderer.xr.setFoveation(1);
     await listener.context.resume();
     releaseHands();
     session.addEventListener('end', () => {
-      camera.position.set(0,1.6,0);
-      rig.position.y=0;
+      trackingRoot.position.set(0,0,0);
+      camera.position.set(0,VIRTUAL_EYE_HEIGHT,0);
+      rig.position.y=VIRTUAL_FLOOR_HEIGHT;
       velocity.set(0,0,0);
       playerHuman.visible = false;
       releaseHands();
       $('vr').disabled = false;
     }, {once:true});
   } catch (e) {
-    camera.position.set(0,1.6,0);
+    trackingRoot.position.set(0,0,0);
+    camera.position.set(0,VIRTUAL_EYE_HEIGHT,0);
     $('vr').disabled = false;
     status(`Could not enter VR (${e.name || 'error'}). Use a WebXR-compatible Quest browser and allow VR access.`);
   }
