@@ -327,10 +327,10 @@ function makeMonkeyAvatar(color){
       new THREE.MeshBasicMaterial({color:0xffdfaa}));
     glint.position.set(side*.065-.005,.061,-.232);head.add(glint);
   }
-  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.24,.28,3,7),fur);
-  torso.scale.set(.82,.8,.65);torso.position.y=.86;group.add(torso);
+  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.24,.5,3,7),fur);
+  torso.scale.set(.82,1.18,.65);torso.position.y=.578;group.add(torso);
   const belly=new THREE.Mesh(new THREE.SphereGeometry(.195,9,7),tanFur);
-  belly.scale.set(.91,1,.26);belly.position.set(0,.84,-.145);group.add(belly);
+  belly.scale.set(.91,1,.26);belly.position.set(0,.64,-.145);group.add(belly);
   const arms=[-1,1].map(side=>{
     const arm=new THREE.Mesh(new THREE.CylinderGeometry(.105,.145,1,8),fur);
     group.add(arm);
